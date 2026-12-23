@@ -22,8 +22,11 @@ from erpnext.setup.doctype.incoterm.incoterm import create_incoterms
 
 from .default_success_action import get_default_success_action
 
+HEALTHBUK_APP_NAME = "HealthBuk ERP"
+HEALTHBUK_LOGO = "/assets/erpnext/images/healthbuk-logo.png"
+
 default_mail_footer = """<div style="padding: 7px; text-align: right; color: #888"><small>Sent via
-	<a style="color: #888" href="http://frappe.io/erpnext">ERPNext</a></div>"""
+	<a style="color: #888" href="http://frappe.io/erpnext">HealthBuk ERP</a></div>"""
 
 
 def after_install():
@@ -356,7 +359,28 @@ def add_standard_navbar_items():
 
 
 def add_app_name():
-	frappe.db.set_single_value("System Settings", "app_name", "ERPNext")
+	frappe.db.set_single_value("System Settings", "app_name", HEALTHBUK_APP_NAME)
+	for doctype, values in (
+		(
+			"Website Settings",
+			{
+				"app_name": HEALTHBUK_APP_NAME,
+				"app_logo": HEALTHBUK_LOGO,
+				"favicon": HEALTHBUK_LOGO,
+			},
+		),
+		("Navbar Settings", {"app_logo": HEALTHBUK_LOGO}),
+	):
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		try:
+			doc = frappe.get_single(doctype)
+			for fieldname, value in values.items():
+				doc.set(fieldname, value)
+			doc.flags.ignore_permissions = True
+			doc.save()
+		except Exception:
+			frappe.log_error(title=f"HealthBuk branding could not update {doctype}")
 
 
 def update_roles():

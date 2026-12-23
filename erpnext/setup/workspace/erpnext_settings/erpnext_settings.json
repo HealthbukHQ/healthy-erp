@@ -16,7 +16,7 @@
  "icon": "sliders-horizontal",
  "idx": 0,
  "is_hidden": 0,
- "label": "ERPNext Settings",
+ "label": "HealthBuk ERP Settings",
  "links": [],
  "modified": "2026-09-21 18:34:03.000000",
  "modified_by": "Administrator",
@@ -384,6 +384,6 @@
   }
  ],
  "standard": 1,
- "title": "ERPNext Settings",
+ "title": "HealthBuk ERP Settings",
  "type": "Workspace"
 }
