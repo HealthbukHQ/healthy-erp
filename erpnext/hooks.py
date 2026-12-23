@@ -1,7 +1,7 @@
 app_name = "erpnext"
 app_title = "HealthBuk ERP"
 app_publisher = "Frappe Technologies Pvt. Ltd."
-app_description = """HealthBuk ERP - healthcare management built on ERPNext"""
+app_description = """HealthBuk ERP - healthcare management for hospitals and clinics"""
 app_icon = "fa fa-heart-pulse"
 app_color = "#5b2c83"
 app_email = "hello@frappe.io"
@@ -468,7 +468,7 @@ default_mail_footer = """
 	<span>
 		Sent via
 		<a class="text-muted" href="https://frappe.io/erpnext?source=via_email_footer" target="_blank">
-			ERPNext
+			HealthBuk ERP
 		</a>
 	</span>
 """
