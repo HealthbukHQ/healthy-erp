@@ -103,7 +103,7 @@ override_whitelisted_methods = {
 welcome_email = "erpnext.setup.utils.welcome_email"
 
 # setup wizard
-setup_wizard_requires = "assets/erpnext/js/setup_wizard.js"
+setup_wizard_requires = "assets/erpnext/js/setup_wizard.js?v=healthbuk-2"
 setup_wizard_stages = "erpnext.setup.setup_wizard.setup_wizard.get_setup_stages"
 
 before_install = "erpnext.setup.utils.validate_payments_compatibility"
