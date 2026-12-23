@@ -80,6 +80,12 @@ def stage_fixtures(args):  # nosemgrep
 
 
 def setup_company(args):  # nosemgrep
+	from erpnext.healthbuk import is_cloud
+
+	if is_cloud():
+		# The shared platform's first Facility is the HealthBuk operator.
+		args["company_name"] = "HealthBuk"
+		args["company_abbr"] = "HB"
 	fixtures.install_company(args)
 
 

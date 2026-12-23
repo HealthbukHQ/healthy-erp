@@ -23,8 +23,45 @@ Settings are in `deployment/.env` (created from `.env.example`, git-ignored):
 | Setting | Meaning |
 | --- | --- |
 | `HEALTHBUK_PORT` | Port the ERP is served on (default 8080) |
+| `HEALTHBUK_DEPLOYMENT_MODE` | `cloud` for the shared HealthBuk platform, `self_hosted` for a single-tenant hospital installation (default `cloud`) |
 | `HEALTHBUK_APP_PATH` | Where the `healthy-erp` checkout is |
 | `FRAPPE_DOCKER_DIR` | Where the `frappe_docker` checkout is (optional, has a default) |
+
+## Deployment modes
+
+The same codebase runs both deployment types:
+
+- **`cloud`** - the shared HealthBuk platform. The superadmin manages many
+  Facilities (ERPNext Companies) from one site.
+- **`self_hosted`** - a single-tenant installation for one hospital. The
+  installation is limited to one Facility, and the local administrator manages
+  that instance.
+
+Set it in `deployment/.env`:
+
+```dotenv
+HEALTHBUK_DEPLOYMENT_MODE=cloud
+```
+
+For a hospital's own installation use:
+
+```dotenv
+HEALTHBUK_DEPLOYMENT_MODE=self_hosted
+```
+
+The compose override passes that value to the backend, queue workers and
+scheduler as `HEALTHBUK_DEPLOYMENT_MODE`. You can also set it directly on a bench:
+
+```bash
+bench --site frontend set-config healthbuk_deployment_mode self_hosted
+```
+
+The site config wins over the environment variable.
+
+Single-tenant enforcement is server-side: in `self_hosted` mode a second
+Facility/Company cannot be created, and the Facility list hides the create
+button. Licence-key enforcement is not implemented yet; see
+`erpnext/healthbuk.py` for the hook point.
 
 ## Files
 
