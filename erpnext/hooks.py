@@ -47,7 +47,7 @@ code_only_modules = {
 
 develop_version = "17.x.x-develop"
 
-app_include_js = "erpnext.bundle.js"
+app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/healthbuk_version.js"]
 app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/healthbuk-splash.css"]
 web_include_css = "erpnext-web.bundle.css"
 email_css = "email_erpnext.bundle.css"
@@ -103,7 +103,7 @@ override_whitelisted_methods = {
 welcome_email = "erpnext.setup.utils.welcome_email"
 
 # setup wizard
-setup_wizard_requires = "assets/erpnext/js/setup_wizard.js?v=healthbuk-2"
+setup_wizard_requires = "assets/erpnext/js/setup_wizard.js"
 setup_wizard_stages = "erpnext.setup.setup_wizard.setup_wizard.get_setup_stages"
 
 before_install = "erpnext.setup.utils.validate_payments_compatibility"
