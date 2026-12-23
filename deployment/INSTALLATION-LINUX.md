@@ -57,11 +57,14 @@ Recommended layout:
 ```bash
 sudo mkdir -p /opt/healthbuk && sudo chown "$USER" /opt/healthbuk
 cd /opt/healthbuk
-git clone <your-healthy-erp-origin> healthy-erp
+git clone https://github.com/HealthbukHQ/healthy-erp.git healthy-erp
 cd healthy-erp
-git switch <the-branch-to-host>
+git switch <release-branch-or-tag>
 cd deployment
 ```
+
+This server deploys directly from GitHub (if the repo is private, configure a deploy key or use a
+token in the clone URL). To update later: `git fetch && git switch <new-branch-or-tag>`.
 
 If the folders are not side by side, copy `.env.example` to `.env` and set
 `FRAPPE_DOCKER_DIR` and `HEALTHBUK_APP_PATH`.
@@ -161,7 +164,7 @@ Copies a database + files backup to `deployment/backups`. Daily cron example (`c
 | Logs | `./healthbuk-compose.sh logs -f backend` |
 | Backup | `./healthbuk-backup.sh` |
 
-Update sequence (after `git pull` in `healthy-erp`):
+Update sequence (after `git fetch` + `git switch` of the new release in `healthy-erp`):
 
 ```bash
 ./healthbuk-compose.sh exec -T backend bench --site frontend migrate

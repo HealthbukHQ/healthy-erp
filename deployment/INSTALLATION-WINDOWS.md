@@ -3,6 +3,9 @@
 Target: a Windows 10/11 PC that hosts the ERP for a client (offline / LAN is supported).
 Follow the steps in this order. All commands run from `healthy-erp\deployment`.
 
+**Git is not required on client machines.** The code is delivered as ZIP files; only the
+developer machine needs git.
+
 ---
 
 ## 0. What you are installing
@@ -19,53 +22,50 @@ A Docker stack with these containers:
 | `db` | MariaDB 11.8 - the database |
 | `redis-cache` / `redis-queue` | caches and job queue |
 
-The site inside is called `frontend`. The ERPNext code comes from this `healthy-erp` repo and is
-mounted into the containers, so whatever branch is checked out is what runs.
+The site inside is called `frontend`. The ERPNext code comes from the `healthy-erp` folder and is
+mounted into the containers, so the code in the ZIP is what runs.
 
 ## 1. Prerequisites
 
 - Windows 10/11 (64-bit), virtualization enabled in the BIOS
 - 8 GB RAM minimum, **16 GB recommended** (the stack uses ~3-4 GB)
 - 20 GB free disk space
-- Internet access **once** to download the Docker images (unless you have an image archive, see step 4)
 - Administrator rights on the PC
 
-## 2. Install the tools
+## 2. Install Docker Desktop
 
-1. **Git for Windows** - <https://git-scm.com/download/win>
-2. **Docker Desktop** - <https://www.docker.com/products/docker-desktop/>
+1. Download and install **Docker Desktop** - <https://www.docker.com/products/docker-desktop/>
    - Keep the **WSL 2** backend enabled during setup.
    - Restart the PC if the installer asks.
    - Open Docker Desktop once, accept the terms and wait until it says *Engine running*.
-3. Check in PowerShell:
 
-   ```powershell
-   docker --version
-   docker compose version
-   git --version
-   ```
+Git for Windows (<https://git-scm.com/download/win>) is only needed on developer machines.
 
-## 3. Put the code in place
+## 3. Unzip the code
+
+You need two ZIP packages (or one combined package):
+
+- **healthy-erp ZIP** - built from the release branch of `HealthbukHQ/healthy-erp`
+  (GitHub: *Code > Download ZIP*, or a release artifact)
+- **frappe_docker ZIP** - from <https://github.com/frappe/frappe_docker> (only if the client PC
+  has no internet; otherwise `setup.ps1` downloads it automatically)
 
 Recommended layout:
 
 ```text
 D:\healthbuk\
-    healthy-erp\          <- clone of your ERPNext fork (contains deployment\)
+    healthy-erp\          <- extracted from the healthy-erp ZIP
         deployment\       <- config, scripts, this guide
-    frappe_docker\        <- upstream stack - setup.ps1 clones it for you if missing
+    frappe_docker\        <- extracted from the frappe_docker ZIP (or fetched by setup.ps1)
 ```
 
 ```powershell
-cd D:\healthbuk
-git clone <your-healthy-erp-origin> healthy-erp
-cd healthy-erp
-git switch <the-branch-to-host>
-cd deployment
+# PowerShell built-in extraction, no tools needed:
+Expand-Archive -Path D:\installers\healthy-erp.zip -DestinationPath D:\healthbuk
 ```
 
-If the folders are not side by side, create `.env` from `.env.example` and set
-`FRAPPE_DOCKER_DIR` and `HEALTHBUK_APP_PATH`.
+If the folders end up somewhere else, edit `HEALTHBUK_APP_PATH` / `FRAPPE_DOCKER_DIR` in
+`deployment\.env` afterwards (setup creates it, or copy `.env.example`).
 
 ## 4. Offline install: load the Docker images
 
@@ -94,8 +94,9 @@ In `healthy-erp\deployment`:
 .\setup.ps1
 ```
 
-It creates `.env`, clones `frappe_docker` next to `healthy-erp` if it is missing, and starts the
-stack. The first start creates the site - it takes a few minutes. Watch it in a second PowerShell:
+It creates `.env`, sets up `frappe_docker` next to `healthy-erp` (git clone if git exists,
+otherwise ZIP download - or uses the ZIP you extracted), and starts the stack.
+The first start creates the site - it takes a few minutes. Watch it in a second PowerShell:
 
 ```powershell
 docker logs -f frappe_docker-create-site-1
@@ -163,7 +164,14 @@ command as a daily scheduled task and copy `backups` to an external disk.
 | Stop (data kept) | `.\healthbuk-down.ps1` |
 | Status | `.\healthbuk-status.ps1` |
 | Backup | `.\healthbuk-backup.ps1` |
-| Update code | `git pull` in `healthy-erp`, then `.\healthbuk-migrate.ps1`, `.\healthbuk-build.ps1`, `.\healthbuk-restart.ps1` |
+| Update to a new ZIP | see below |
+
+Updating a client installation:
+
+1. Back up: `.\healthbuk-backup.ps1`, and copy `deployment\.env` somewhere safe.
+2. Stop the stack: `.\healthbuk-down.ps1`.
+3. Extract the new ZIP over `healthy-erp` (**keep `deployment\.env`** - it is not part of the ZIP).
+4. `.\healthbuk-migrate.ps1`, `.\healthbuk-build.ps1`, `.\healthbuk-restart.ps1` (or just `.\healthbuk-up.ps1`).
 
 **Never run `docker compose ... down -v`** - it deletes the volumes with the site and database.
 

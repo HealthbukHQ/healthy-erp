@@ -9,10 +9,25 @@ param([switch]$SkipStart)
 
 $frappeDocker = Get-FrappeDockerDir
 if (-not (Test-Path (Join-Path $frappeDocker "pwd.yml"))) {
-    Write-Host "frappe_docker not found at '$frappeDocker' - cloning upstream..."
     New-Item -ItemType Directory -Force (Split-Path -Parent $frappeDocker) | Out-Null
-    git clone --depth 1 https://github.com/frappe/frappe_docker.git $frappeDocker
-    if ($LASTEXITCODE -ne 0) { throw "git clone of frappe_docker failed." }
+    Write-Host "frappe_docker not found at '$frappeDocker' - fetching upstream..."
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        git clone --depth 1 https://github.com/frappe/frappe_docker.git $frappeDocker
+        if ($LASTEXITCODE -ne 0) { throw "git clone of frappe_docker failed." }
+    } else {
+        # Client machines without git: download the upstream ZIP instead.
+        try {
+            $zip = Join-Path $env:TEMP "frappe_docker.zip"
+            $extract = Join-Path $env:TEMP "frappe_docker_zip"
+            Invoke-WebRequest -Uri "https://github.com/frappe/frappe_docker/archive/refs/heads/main.zip" -OutFile $zip
+            Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
+            Expand-Archive -Path $zip -DestinationPath $extract
+            $inner = Get-ChildItem $extract -Directory | Select-Object -First 1
+            Move-Item $inner.FullName $frappeDocker
+        } catch {
+            throw "Could not download frappe_docker (no git, no internet?). Extract a frappe_docker ZIP into '$frappeDocker' manually and run this again."
+        }
+    }
 }
 
 if (-not (Test-Path $EnvFile)) {
