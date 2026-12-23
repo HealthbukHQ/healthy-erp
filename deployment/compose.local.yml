@@ -1,0 +1,104 @@
+# HealthBuk local overrides for the upstream frappe_docker stack.
+# Used by the deployment scripts together with frappe_docker/pwd.yml:
+#
+#   docker compose --project-directory <frappe_docker> --env-file deployment/.env ^
+#       -f <frappe_docker>/pwd.yml -f deployment/compose.local.yml up -d
+#
+# (or simply: deployment\healthbuk-up.ps1 / deployment/healthbuk-compose.sh up -d)
+#
+# What this does:
+#  1. Runs ERPNext v17 (develop image) so it matches the healthy-erp repo.
+#  2. Mounts your local fork over the erpnext app -> your code is live in the containers.
+#  3. restart: unless-stopped -> the stack comes back by itself after a restart
+#     (as soon as Docker is running). The `!reset` removes pwd.yml's swarm-style
+#     restart policy, which otherwise takes precedence.
+#  4. Publishes the port configured in .env (HEALTHBUK_PORT, default 8080).
+#  5. Makes create-site fail loudly instead of silently continuing.
+#
+# Settings come from deployment/.env:
+#   HEALTHBUK_PORT=8080
+#   HEALTHBUK_APP_PATH=../healthy-erp
+#
+# Data stays in the named volumes from pwd.yml (sites, db-data, logs, redis-queue-data).
+# NEVER run `docker compose ... down -v`, that deletes the volumes (and your data).
+
+x-app-mount: &app-mount "${HEALTHBUK_APP_PATH:-../healthy-erp}:/home/frappe/frappe-bench/apps/erpnext"
+
+services:
+  backend:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    volumes:
+      - *app-mount
+      - erpnext-node-modules:/home/frappe/frappe-bench/apps/erpnext/node_modules
+      - erpnext-banking-node-modules:/home/frappe/frappe-bench/apps/erpnext/banking/node_modules
+      - erpnext-islands-node-modules:/home/frappe/frappe-bench/apps/erpnext/islands/node_modules
+
+  queue-long:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    volumes:
+      - *app-mount
+
+  queue-short:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    volumes:
+      - *app-mount
+
+  scheduler:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    volumes:
+      - *app-mount
+
+  websocket:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+  frontend:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    ports: !override
+      - "${HEALTHBUK_PORT:-8080}:8080"
+
+  configurator:
+    image: frappe/erpnext:develop
+
+  create-site:
+    image: frappe/erpnext:develop
+    # -e so a failed `bench new-site` actually fails this container
+    # (pwd.yml uses plain `bash -c`, which hides the error).
+    entrypoint: ["bash", "-ec"]
+
+  db:
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+  redis-cache:
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+  redis-queue:
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+volumes:
+  erpnext-node-modules:
+  erpnext-banking-node-modules:
+  erpnext-islands-node-modules:

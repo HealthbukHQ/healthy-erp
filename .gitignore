@@ -23,3 +23,7 @@ node_modules/
 # Banking SPA
 erpnext/public/banking
 erpnext/www/banking.html
+
+# Local deployment settings (deployment/.env.example is committed instead)
+deployment/.env
+deployment/backups/
