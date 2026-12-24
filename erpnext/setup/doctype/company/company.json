@@ -13,6 +13,7 @@
   "details",
   "company_name",
   "abbr",
+  "is_platform_facility",
   "default_currency",
   "country",
   "is_group",
@@ -179,6 +180,15 @@
    "oldfieldtype": "Data",
    "reqd": 1,
    "set_only_once": 1
+  },
+  {
+   "default": "0",
+   "description": "HealthBuk's own operating facility. This is not a customer facility.",
+   "fieldname": "is_platform_facility",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Platform Facility",
+   "read_only": 1
   },
   {
    "bold": 1,

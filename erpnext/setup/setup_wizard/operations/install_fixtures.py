@@ -464,6 +464,8 @@ def add_sale_stages():
 
 
 def install_company(args):
+	from erpnext.healthbuk import is_cloud
+
 	records = [
 		# Fiscal Year
 		{
@@ -478,6 +480,7 @@ def install_company(args):
 			"company_name": args.company_name,
 			"enable_perpetual_inventory": 1,
 			"abbr": args.company_abbr,
+			"is_platform_facility": 1 if is_cloud() else 0,
 			"default_currency": args.currency,
 			"country": args.country,
 			"create_chart_of_accounts_based_on": "Standard Template",
