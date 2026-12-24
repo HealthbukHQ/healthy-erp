@@ -2155,7 +2155,9 @@ def before_request():
 			return
 		doctype = parts[0]
 		if len(parts) == 1:
-			_guard_doctype_request("read" if method == "GET" else "create", doctype)
+			_guard_doctype_request(
+				"read" if method in ("GET", "QUERY") else "create", doctype
+			)
 			return
 		if parts[1] in ("bulk_delete", "bulk_update"):
 			ptype = "delete" if parts[1] == "bulk_delete" else "write"

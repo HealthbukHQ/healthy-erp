@@ -481,6 +481,16 @@ class TestHealthBukTenancy(IntegrationTestCase):
 					path="/api/v2/document/Account", method="GET"
 				)
 				before_request()
+
+				frappe.local.request = SimpleNamespace(
+					path="/api/v2/document/Company", method="QUERY"
+				)
+				before_request()
+
+				frappe.local.request = SimpleNamespace(
+					path="/api/v2/document/List View Settings", method="QUERY"
+				)
+				before_request()
 		finally:
 			frappe.local.request = old_request
 			frappe.local.form_dict = old_form
