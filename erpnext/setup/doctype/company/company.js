@@ -28,6 +28,9 @@ frappe.ui.form.on("Company", {
 				frm.toggle_enable("default_currency", !r.message);
 			});
 		}
+		if (frappe.boot && frappe.boot.healthbuk_can_manage_modules === false) {
+			frm.set_df_property("enabled_modules", "read_only", 1);
+		}
 		if (frm.doc.__islocal) {
 			frm.set_value("reporting_currency", "");
 		}

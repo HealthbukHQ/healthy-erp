@@ -11,7 +11,7 @@ from frappe.query_builder.functions import IfNull
 from frappe.utils import comma_and
 from pypika.terms import Bracket, Criterion, ExistsCriterion
 
-RESTRICTABLE_MASTER_DOCTYPES = ("Item", "Customer", "Supplier")
+RESTRICTABLE_MASTER_DOCTYPES = ("Item", "Customer", "Supplier", "Price List")
 
 COMPANY_RESTRICTION_EXEMPT_DOCTYPES = frozenset(
 	{

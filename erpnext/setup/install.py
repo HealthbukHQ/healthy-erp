@@ -46,6 +46,9 @@ def after_install():
 	create_default_workstation_types()
 	create_default_role_profiles()
 	add_company_to_session_defaults()
+	from erpnext.healthbuk_install import ensure_healthbuk_setup
+
+	ensure_healthbuk_setup()
 	add_standard_navbar_items()
 	add_app_name()
 	update_roles()

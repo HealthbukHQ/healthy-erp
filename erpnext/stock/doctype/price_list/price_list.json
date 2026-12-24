@@ -18,7 +18,9 @@
   "selling",
   "price_not_uom_dependent",
   "column_break_3",
-  "countries"
+  "countries",
+  "restrict_to_companies",
+  "allowed_companies"
  ],
  "fields": [
   {
@@ -81,6 +83,20 @@
    "fieldtype": "Table",
    "label": "Applicable for Countries",
    "options": "Price List Country"
+  },
+  {
+   "default": "0",
+   "description": "If checked, this Price List is only available to the facilities listed below.",
+   "fieldname": "restrict_to_companies",
+   "fieldtype": "Check",
+   "label": "Restrict to Facilities"
+  },
+  {
+   "depends_on": "restrict_to_companies",
+   "fieldname": "allowed_companies",
+   "fieldtype": "Table MultiSelect",
+   "label": "Allowed Facilities",
+   "options": "Company Restriction"
   }
  ],
  "icon": "tags",

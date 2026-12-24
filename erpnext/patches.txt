@@ -611,3 +611,4 @@ erpnext.patches.v16_0.recalculate_purchase_receipt_billing_without_receipt_neutr
 erpnext.patches.v17_0.unflag_unpacked_product_bundle_rows
 erpnext.patches.v17_0.set_healthbuk_branding
 erpnext.patches.v17_0.set_platform_facility
+erpnext.patches.v17_0.setup_healthbuk_tenancy

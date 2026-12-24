@@ -1,0 +1,537 @@
+# Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
+# For license information, please see license.txt
+
+import itertools
+import json
+from contextlib import contextmanager
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import quote
+
+import frappe
+from frappe.permissions import add_user_permission
+
+from erpnext.healthbuk_doctype_registry import (
+	FACILITY_CONTACT_DOCTYPES,
+	FACILITY_DIRECT_DOCTYPES,
+	FACILITY_LINK_DOCTYPES,
+	FACILITY_REFERENCE_DOCTYPES,
+	FACILITY_RESTRICTED_DOCTYPES,
+	FACILITY_SYSTEM_DOCTYPES,
+	SHARED_PLATFORM_DOCTYPES,
+)
+from erpnext.healthbuk_install import (
+	FACILITY_ADMIN_ROLE,
+	FACILITY_USER_ROLE,
+	SUPERADMIN_ROLE,
+)
+from erpnext.healthbuk_modules import (
+	clear_module_cache,
+	facility_supports_doctype,
+	get_facility_modules,
+)
+from erpnext.healthbuk_tenancy import (
+	after_setup_wizard,
+	before_request,
+	can_manage_facility_modules,
+	classify_doctype,
+	extend_bootinfo,
+	get_allowed_companies,
+	get_permission_query_conditions,
+	is_platform_admin,
+	validate_document_policy,
+	_guard_client_method,
+	_guard_doctype_request,
+)
+from frappe.tests import IntegrationTestCase
+
+ARENA = "Arena Hospital"
+PLATFORM = "HealthBuk"
+
+
+class TestHealthBukDoctypeClassification(IntegrationTestCase):
+	def test_every_installed_doctype_is_classified(self):
+		installed = frappe.get_all(
+			"DocType",
+			filters={"istable": 0, "custom": 0},
+			pluck="name",
+			ignore_permissions=True,
+		)
+		missing = sorted(name for name in installed if classify_doctype(name) is None)
+		self.assertEqual(missing, [], f"Unclassified DocTypes: {missing}")
+
+	def test_registry_sets_are_disjoint(self):
+		sets = {
+			"direct": FACILITY_DIRECT_DOCTYPES,
+			"restricted": FACILITY_RESTRICTED_DOCTYPES,
+			"contact": FACILITY_CONTACT_DOCTYPES,
+			"system": FACILITY_SYSTEM_DOCTYPES,
+			"link": FACILITY_LINK_DOCTYPES,
+			"reference": FACILITY_REFERENCE_DOCTYPES,
+			"shared": SHARED_PLATFORM_DOCTYPES,
+		}
+		for (name_a, set_a), (name_b, set_b) in itertools.combinations(sets.items(), 2):
+			overlap = set_a & set_b
+			self.assertFalse(overlap, f"{name_a} and {name_b} overlap: {sorted(overlap)}")
+
+	def test_child_tables_inherit_parent_classification(self):
+		self.assertEqual(classify_doctype("Facility Module"), "child")
+		self.assertEqual(classify_doctype("Sales Invoice Item"), "child")
+		self.assertIsNone(classify_doctype("Definitely Not A HealthBuk DocType"))
+
+
+class TestHealthBukTenancy(IntegrationTestCase):
+	def tearDown(self):
+		clear_module_cache()
+		if hasattr(frappe.local, "healthbuk_cache"):
+			frappe.local.healthbuk_cache = {}
+		super().tearDown()
+
+	@contextmanager
+	def set_user(self, user):
+		old_user = frappe.session.user
+		try:
+			frappe.set_user(user)
+			yield
+		finally:
+			frappe.set_user(old_user)
+
+	def _make_user(self, email, roles, company=None):
+		email = email.lower()
+		doc = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": "HealthBuk Test",
+				"enabled": 1,
+				"send_welcome_email": 0,
+				"roles": [{"role": role} for role in roles],
+			}
+		)
+		doc.insert(ignore_permissions=True)
+		if company:
+			add_user_permission("Company", company, email, ignore_permissions=True)
+		frappe.cache.hdel("user_permissions", email)
+		frappe.local.cache.clear()
+		clear_module_cache()
+		return email
+
+	def _set_modules(self, company, modules):
+		clear_module_cache()
+		cache = frappe.local.healthbuk_cache
+		all_companies = frappe.get_all("Company", pluck="name", ignore_permissions=True)
+		modules_map = {name: frozenset(get_facility_modules(name)) for name in all_companies}
+		modules_map[company] = frozenset(modules)
+		cache["modules_map"] = modules_map
+		cache[f"modules::{company}"] = frozenset(modules)
+
+	def _facility_account(self, company):
+		return frappe.db.get_value(
+			"Account",
+			{"company": company, "is_group": 0},
+			"name",
+			order_by="name asc",
+		)
+
+	def test_facility_user_sees_only_own_facility_and_not_platform(self):
+		arena_admin = self._make_user(
+			"_hb_arena_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		self.assertEqual(get_allowed_companies(arena_admin), {ARENA})
+
+		arena_account = self._facility_account(ARENA)
+		platform_account = self._facility_account(PLATFORM)
+		platform_account_doc = frappe.get_doc("Account", platform_account)
+		arena_account_doc = frappe.get_doc("Account", arena_account)
+
+		with self.set_user(arena_admin):
+			companies = frappe.get_list("Company", pluck="name", limit_page_length=0)
+			self.assertEqual(set(companies), {ARENA})
+			accounts = frappe.get_list("Account", fields=["name", "company"], limit_page_length=0)
+			self.assertTrue(accounts)
+			self.assertEqual({row.company for row in accounts}, {ARENA})
+			self.assertFalse(frappe.has_permission("Account", "read", doc=platform_account_doc))
+			self.assertTrue(frappe.has_permission("Account", "read", doc=arena_account_doc))
+			with self.assertRaises(frappe.PermissionError):
+				frappe.client.get("Account", platform_account)
+
+		superadmin = self._make_user(
+			"_hb_cloud_superadmin@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		self.assertIsNone(get_allowed_companies(superadmin))
+		with self.set_user(superadmin):
+			companies = frappe.get_list("Account", pluck="company", distinct=True, limit_page_length=0)
+			self.assertIn(ARENA, companies)
+			self.assertIn(PLATFORM, companies)
+
+	def test_user_without_facility_membership_fails_closed(self):
+		no_membership = self._make_user(
+			"_hb_no_membership@example.com", [FACILITY_USER_ROLE]
+		)
+		self.assertEqual(get_allowed_companies(no_membership), set())
+		arena_account = frappe.get_doc("Account", self._facility_account(ARENA))
+		with self.set_user(no_membership):
+			self.assertEqual(frappe.get_list("Account", limit_page_length=0), [])
+			self.assertEqual(get_permission_query_conditions(no_membership, "Account"), "1=0")
+			self.assertFalse(frappe.has_permission("Account", "read", doc=arena_account))
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("read", "Account", arena_account.name)
+			with self.assertRaises(frappe.PermissionError):
+				frappe.client.get("Account", arena_account.name)
+
+	def test_enabled_modules_gate_doctypes_but_keep_supporting_masters(self):
+		arena_admin = self._make_user(
+			"_hb_module_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		self._set_modules(ARENA, {"Accounts"})
+		self.assertTrue(facility_supports_doctype("Account", ARENA))
+		self.assertTrue(facility_supports_doctype("Sales Invoice", ARENA))
+		self.assertFalse(facility_supports_doctype("Sales Order", ARENA))
+		# Accounts still needs these masters when Selling/Buying/Stock are off.
+		self.assertTrue(facility_supports_doctype("Customer", ARENA))
+		self.assertTrue(facility_supports_doctype("Supplier", ARENA))
+		self.assertTrue(facility_supports_doctype("Item", ARENA))
+		self.assertTrue(facility_supports_doctype("Price List", ARENA))
+		self.assertTrue(facility_supports_doctype("Warehouse", ARENA))
+
+		with self.set_user(arena_admin):
+			self.assertEqual(get_permission_query_conditions(arena_admin, "Sales Order"), "1=0")
+			self.assertNotEqual(get_permission_query_conditions(arena_admin, "Customer"), "1=0")
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("read", "Sales Order")
+			_guard_doctype_request("read", "Customer")
+
+		# Turning Accounts off removes Accounts-only support unless another module needs it.
+		self._set_modules(ARENA, {"Selling"})
+		self.assertFalse(facility_supports_doctype("Account", ARENA))
+		self.assertTrue(facility_supports_doctype("Sales Order", ARENA))
+		self.assertTrue(facility_supports_doctype("Customer", ARENA))
+		self.assertTrue(facility_supports_doctype("Item", ARENA))
+		self.assertTrue(facility_supports_doctype("Price List", ARENA))
+		self.assertFalse(facility_supports_doctype("Supplier", ARENA))
+		with self.set_user(arena_admin):
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("read", "Account")
+			_guard_doctype_request("read", "Sales Order")
+
+		self._set_modules(ARENA, set())
+		for doctype in ("Account", "Customer", "Item", "Price List", "Sales Order"):
+			self.assertFalse(facility_supports_doctype(doctype, ARENA))
+		with self.set_user(arena_admin):
+			self.assertEqual(get_permission_query_conditions(arena_admin, "Account"), "1=0")
+
+	def test_only_superadmin_or_local_system_manager_can_change_modules(self):
+		arena_admin = self._make_user(
+			"_hb_company_editor@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		self.assertFalse(can_manage_facility_modules(arena_admin))
+		with self.set_user(arena_admin):
+			doc = frappe.get_doc("Company", ARENA)
+			doc.set("enabled_modules", [{"module_name": "Selling"}])
+			with self.assertRaises(frappe.PermissionError):
+				doc.save()
+
+		superadmin = self._make_user(
+			"_hb_company_superadmin@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		self.assertTrue(can_manage_facility_modules(superadmin))
+		with self.set_user(superadmin):
+			doc = frappe.get_doc("Company", ARENA)
+			doc.set("enabled_modules", [{"module_name": "Selling"}])
+			doc.save()
+		clear_module_cache()
+		self.assertEqual(get_facility_modules(ARENA), {"Selling"})
+
+		# Self-hosted local System Manager is the platform admin for its one facility.
+		local_admin = self._make_user("_hb_local_admin@example.com", ["System Manager"])
+		with patch.dict(frappe.conf, {"healthbuk_deployment_mode": "self_hosted"}):
+			self.assertTrue(can_manage_facility_modules(local_admin))
+			self.assertTrue(is_platform_admin(local_admin))
+
+		# Facility admins cannot change protected facility identity/platform fields.
+		with self.set_user(arena_admin):
+			company = frappe.get_doc("Company", ARENA)
+			company.load_doc_before_save()
+			company.company_name = "Renamed Facility"
+			with self.assertRaises(frappe.PermissionError):
+				validate_document_policy(company)
+
+	def test_restricted_masters_are_facility_owned_and_shared_ones_read_only(self):
+		arena_admin = self._make_user(
+			"_hb_pl_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		with self.set_user(arena_admin):
+			doc = frappe.get_doc(
+				{
+					"doctype": "Price List",
+					"price_list_name": "_Test Arena Price List",
+					"currency": "GHS",
+					"selling": 1,
+				}
+			).insert()
+			self.assertEqual(doc.restrict_to_companies, 1)
+			self.assertEqual({row.company for row in doc.allowed_companies}, {ARENA})
+
+			doc.description = "Updated by facility"
+			doc.save()
+			doc.reload()
+			self.assertEqual(doc.description, "Updated by facility")
+
+		# Use the platform facility temporarily as a second tenant to test isolation.
+		frappe.db.set_value("Company", PLATFORM, "is_platform_facility", 0)
+		clear_module_cache()
+		other_admin = self._make_user(
+			"_hb_other_tenant@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=PLATFORM,
+		)
+		self.assertEqual(get_allowed_companies(other_admin), {PLATFORM})
+		arena_price_list = frappe.get_doc("Price List", "_Test Arena Price List")
+		with self.set_user(other_admin):
+			self.assertFalse(frappe.has_permission("Price List", "read", doc=arena_price_list))
+			self.assertNotIn(
+				"_Test Arena Price List",
+				frappe.get_list("Price List", pluck="name", limit_page_length=0),
+			)
+			with self.assertRaises(frappe.PermissionError):
+				frappe.client.get("Price List", "_Test Arena Price List")
+
+		superadmin = self._make_user(
+			"_hb_pl_superadmin@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		with self.set_user(superadmin):
+			shared = frappe.get_doc(
+				{
+					"doctype": "Price List",
+					"price_list_name": "_Test Shared Price List",
+					"currency": "GHS",
+					"selling": 1,
+				}
+			).insert()
+			self.assertEqual(shared.restrict_to_companies, 0)
+
+		shared = frappe.get_doc("Price List", "_Test Shared Price List")
+		with self.set_user(arena_admin):
+			self.assertTrue(frappe.has_permission("Price List", "read", doc=shared))
+			self.assertFalse(frappe.has_permission("Price List", "write", doc=shared))
+			shared.description = "Facility attempt"
+			with self.assertRaises(frappe.PermissionError):
+				shared.save()
+
+	def test_facility_admin_user_management_scope_and_role_ceiling(self):
+		arena_admin = self._make_user(
+			"_hb_user_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		with self.set_user(arena_admin):
+			staff = frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": "_hb_arena_staff@example.com",
+					"first_name": "Arena Staff",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Accounts User"}],
+				}
+			).insert()
+			staff_roles = set(frappe.get_roles(staff.name))
+			self.assertTrue({FACILITY_USER_ROLE, "Accounts User"}.issubset(staff_roles))
+			self.assertNotIn("System Manager", staff_roles)
+			self.assertEqual(
+				set(
+					frappe.get_all(
+						"User Permission",
+						filters={"user": staff.name, "allow": "Company"},
+						pluck="for_value",
+						ignore_permissions=True,
+					)
+				),
+				{ARENA},
+			)
+
+			for role in ("System Manager", SUPERADMIN_ROLE):
+				bad = frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": f"_hb_bad_{role.lower().replace(' ', '_')}@example.com",
+						"first_name": "Bad Role",
+						"send_welcome_email": 0,
+						"roles": [{"role": role}],
+					}
+				)
+				with self.assertRaises(frappe.PermissionError):
+					bad.insert()
+
+			# Cannot escalate an existing staff user either.
+			staff_doc = frappe.get_doc("User", staff.name)
+			staff_doc.append("roles", {"role": "System Manager"})
+			with self.assertRaises(frappe.PermissionError):
+				staff_doc.save()
+
+			# Cannot grant a User Permission for another facility.
+			bad_permission = frappe.get_doc(
+				{
+					"doctype": "User Permission",
+					"user": staff.name,
+					"allow": "Company",
+					"for_value": PLATFORM,
+				}
+			)
+			with self.assertRaises(frappe.PermissionError):
+				bad_permission.insert()
+
+		# Another facility's user cannot be read or edited by this facility admin.
+		other_user = self._make_user(
+			"_hb_other_facility_user@example.com",
+			[FACILITY_USER_ROLE],
+			company=PLATFORM,
+		)
+		other_user_doc = frappe.get_doc("User", other_user)
+		with self.set_user(arena_admin):
+			self.assertFalse(frappe.has_permission("User", "write", doc=other_user_doc))
+			with self.assertRaises(frappe.PermissionError):
+				frappe.get_doc("User", other_user).save()
+
+	def test_setup_wizard_promotes_cloud_operator_but_not_self_hosted(self):
+		cloud_user = self._make_user(
+			"_hb_wizard_cloud@example.com", ["System Manager"]
+		)
+		self.assertNotIn(SUPERADMIN_ROLE, frappe.get_roles(cloud_user))
+		with patch.dict(frappe.conf, {"healthbuk_deployment_mode": "cloud"}):
+			after_setup_wizard({"email": cloud_user})
+		roles = set(frappe.get_roles(cloud_user))
+		self.assertIn(SUPERADMIN_ROLE, roles)
+		self.assertIn("System Manager", roles)
+
+		local_user = self._make_user("_hb_wizard_local@example.com", ["System Manager"])
+		with patch.dict(frappe.conf, {"healthbuk_deployment_mode": "self_hosted"}):
+			after_setup_wizard({"email": local_user})
+		self.assertNotIn(SUPERADMIN_ROLE, frappe.get_roles(local_user))
+
+	def test_request_guards_block_cross_facility_and_disabled_module_access(self):
+		arena_admin = self._make_user(
+			"_hb_request_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		arena_account = self._facility_account(ARENA)
+		platform_account = self._facility_account(PLATFORM)
+		old_request = getattr(frappe.local, "request", None)
+		old_form = getattr(frappe.local, "form_dict", None)
+		try:
+			with self.set_user(arena_admin):
+				frappe.local.form_dict = {"doctype": "Account", "name": platform_account}
+				with self.assertRaises(frappe.PermissionError):
+					_guard_client_method("frappe.client.get", arena_admin, "GET")
+				frappe.local.form_dict = {"doctype": "Account", "name": arena_account}
+				_guard_client_method("frappe.client.get", arena_admin, "GET")
+
+				frappe.local.form_dict = {
+					"doc": json.dumps({"doctype": "Account", "name": platform_account})
+				}
+				with self.assertRaises(frappe.PermissionError):
+					_guard_client_method("frappe.client.save", arena_admin, "POST")
+
+				frappe.local.form_dict = {}
+				frappe.local.request = SimpleNamespace(
+					path=f"/api/v2/document/Account/{quote(platform_account)}",
+					method="GET",
+				)
+				with self.assertRaises(frappe.PermissionError):
+					before_request()
+
+				frappe.local.request = SimpleNamespace(
+					path="/api/v2/document/Sales Order", method="GET"
+				)
+				with self.assertRaises(frappe.PermissionError):
+					before_request()
+
+				frappe.local.request = SimpleNamespace(
+					path="/api/v2/document/Account", method="GET"
+				)
+				before_request()
+		finally:
+			frappe.local.request = old_request
+			frappe.local.form_dict = old_form
+
+	def test_company_change_on_document_is_blocked(self):
+		arena_admin = self._make_user(
+			"_hb_move_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		arena_account = frappe.get_doc("Account", self._facility_account(ARENA))
+		arena_account.load_doc_before_save()
+		arena_account.company = PLATFORM
+		with self.set_user(arena_admin):
+			with self.assertRaises(frappe.PermissionError):
+				validate_document_policy(arena_account)
+
+	def test_bootinfo_filters_hidden_companies_and_disabled_modules(self):
+		arena_admin = self._make_user(
+			"_hb_boot_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		bootinfo = {
+			"docs": [
+				{"doctype": ":Company", "name": PLATFORM},
+				{"doctype": ":Company", "name": ARENA},
+			],
+			"sysdefaults": {"company": ARENA},
+			"module_sidebars": {
+				"Accounts": {
+					"name": "Accounts",
+					"module": "Accounts",
+					"items": [
+						{"link_type": "DocType", "link_to": "Account"},
+						{"link_type": "DocType", "link_to": "Sales Order"},
+					],
+				},
+				"Selling": {
+					"name": "Selling",
+					"module": "Selling",
+					"items": [{"link_type": "DocType", "link_to": "Sales Order"}],
+				},
+			},
+			"entity_module": {"Account": "Accounts", "Sales Order": "Selling"},
+			"workspaces": {
+				"pages": [
+					{"name": "Accounting", "module": "Accounts", "link_type": "DocType", "link_to": None},
+					{"name": "Selling", "module": "Selling", "link_type": "DocType", "link_to": None},
+				]
+			},
+			"dashboards": [{"name": "Accounts", "module": "Accounts"}, {"name": "Selling", "module": "Selling"}],
+			"module_app": {"Accounts": "erpnext", "Selling": "erpnext"},
+			"allowed_reports": {},
+			"page_info": {},
+			"dock": {},
+			"app_data": [],
+			"home_shell": "Selling",
+		}
+		with self.set_user(arena_admin):
+			extend_bootinfo(bootinfo=bootinfo)
+		self.assertFalse(bootinfo["healthbuk_can_manage_modules"])
+		self.assertEqual(
+			{row["name"] for row in bootinfo["docs"] if row["doctype"] == ":Company"},
+			{ARENA},
+		)
+		self.assertNotIn("Selling", bootinfo["module_sidebars"])
+		self.assertNotIn("Sales Order", bootinfo["entity_module"])
+		self.assertEqual(
+			[page["name"] for page in bootinfo["workspaces"]["pages"]], ["Accounting"]
+		)
+		self.assertEqual([d["name"] for d in bootinfo["dashboards"]], ["Accounts"])
+		self.assertEqual(bootinfo["home_shell"], "Accounts")
+		self.assertNotIn("Selling", bootinfo["module_app"])
