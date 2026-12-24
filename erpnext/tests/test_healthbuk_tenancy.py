@@ -664,6 +664,17 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			)
 			with self.assertRaises(frappe.PermissionError):
 				_guard_doctype_request("read", "Activity Log")
+			# Internal authentication logs are still written by the framework.
+			activity = frappe.get_doc(
+				{
+					"doctype": "Activity Log",
+					"user": arena_admin,
+					"status": "Success",
+					"subject": "_Test login",
+					"operation": "Login",
+				}
+			).insert(ignore_permissions=True, ignore_links=True)
+			self.assertTrue(activity.name)
 
 	def test_facility_admin_menu_policy_and_facility_user_landing(self):
 		arena_admin = self._make_user(

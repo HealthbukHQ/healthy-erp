@@ -1364,6 +1364,10 @@ def validate_document_policy(doc, method=None):
 	if category == "child":
 		return
 	if category == "platform":
+		# Framework authentication/system logs are written internally with
+		# ignore_permissions (external API writes cannot set this flag).
+		if doc.flags.ignore_permissions:
+			return
 		frappe.throw(
 			_("This system record is managed by the HealthBuk superadmin."),
 			frappe.PermissionError,
