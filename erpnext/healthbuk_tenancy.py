@@ -431,6 +431,9 @@ def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 
 		except Exception:
 			return False
 		company = doc.get("company")
+		if doctype == "Department" and not company:
+			# Root of the Department tree is shared across facilities.
+			return True
 		return bool(company) and company in allowed and facility_supports_doctype(doctype, company)
 	if category == "restricted":
 		try:
@@ -2547,13 +2550,20 @@ def _sidebar_item_allowed(
 	if _is_section_break(item):
 		return True
 	link_to = item.get("link_to")
+	explicit_allow = False
 	if shell in FACILITY_ADMIN_ALLOWED_SHELLS:
 		if not is_facility_admin(user):
 			return False
 		if not link_to or link_to not in FACILITY_ADMIN_SIDEBAR_ALLOW[shell]:
 			return False
+		explicit_allow = True
 	return _boot_item_allowed(
-		item, enabled_modules, allowed, user=user, shell=shell
+		item,
+		enabled_modules,
+		allowed,
+		user=user,
+		shell=shell,
+		allow_optional=explicit_allow,
 	)
 
 
@@ -2563,11 +2573,14 @@ def _menu_doctype_allowed(
 	enabled_modules: set[str],
 	allowed: set[str],
 	shell: str | None = None,
+	allow_optional: bool = False,
 ) -> bool:
 	if not doctype or not frappe.db.exists("DocType", doctype):
 		return False
 	category = classify_doctype(doctype)
 	if category in (None, "child", "platform"):
+		return False
+	if category in ("shared", "template") and not allow_optional:
 		return False
 	if not _supported_companies(doctype, allowed):
 		return False
@@ -2585,6 +2598,7 @@ def _boot_item_allowed(
 	allowed: set[str] | None = None,
 	user=None,
 	shell: str | None = None,
+	allow_optional: bool = False,
 ) -> bool:
 	if not isinstance(item, dict):
 		return True
@@ -2600,7 +2614,12 @@ def _boot_item_allowed(
 		user = frappe.session.user
 	if link_type == "DocType":
 		return _menu_doctype_allowed(
-			link_to, user, enabled_modules, allowed, shell=shell
+			link_to,
+			user,
+			enabled_modules,
+			allowed,
+			shell=shell,
+			allow_optional=allow_optional,
 		)
 	if link_type == "Report":
 		row = frappe.db.get_value(
