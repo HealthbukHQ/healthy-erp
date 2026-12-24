@@ -568,6 +568,24 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			)
 			self.assertTrue(frappe.has_permission("User", "create"))
 
+	def test_reference_doctype_query_conditions_only_use_existing_columns(self):
+		arena_admin = self._make_user(
+			"_hb_todo_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		with self.set_user(arena_admin):
+			self.assertEqual(
+				frappe.get_list(
+					"ToDo",
+					fields=["name", "description", "status"],
+					filters={"status": "Open"},
+					limit_page_length=4,
+				),
+				[],
+			)
+			self.assertEqual(frappe.get_list("Notification Log", limit_page_length=1), [])
+
 	def test_bootinfo_filters_hidden_companies_and_disabled_modules(self):
 		arena_admin = self._make_user(
 			"_hb_boot_admin@example.com",

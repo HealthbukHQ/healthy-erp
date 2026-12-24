@@ -762,7 +762,10 @@ def _user_ownership_condition_sql(name_expr: str, companies: set[str]) -> str:
 	)
 
 
-def _reference_condition_sql(table: str, user: str, companies: set[str]) -> str:
+def _reference_condition_sql(
+	table: str, doctype: str, user: str, companies: set[str]
+) -> str:
+	meta = frappe.get_meta(doctype)
 	union = _accessible_direct_union_sql(companies)
 	owner = frappe.db.escape(user)
 	conditions = []
@@ -771,6 +774,8 @@ def _reference_condition_sql(table: str, user: str, companies: set[str]) -> str:
 		if (dt_field, name_field) in seen:
 			continue
 		seen.add((dt_field, name_field))
+		if not (meta.get_field(dt_field) and meta.get_field(name_field)):
+			continue
 		conditions.append(
 			f"exists (select 1 from ({union}) `hb_ref` "
 			f"where `hb_ref`.`doctype` = {table}.`{dt_field}` "
@@ -870,7 +875,7 @@ def get_permission_query_conditions(user=None, doctype=None):
 		return _link_path_condition_sql(table, doctype, active_allowed)
 
 	if category == "reference":
-		condition = _reference_condition_sql(table, user, active_allowed)
+		condition = _reference_condition_sql(table, doctype, user, active_allowed)
 		if doctype == "Notification Log":
 			condition = (
 				f"({condition} or {table}.`for_user` = {frappe.db.escape(user)})"
