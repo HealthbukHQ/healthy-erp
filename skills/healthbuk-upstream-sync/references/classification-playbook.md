@@ -1,0 +1,95 @@
+# Classification playbook for upstream additions
+
+Use this decision tree for every new upstream DocType, field, menu item, report, page, dashboard, card, or API route. When uncertain, stop and ask; do not default new items to visible/shared.
+
+## New DocType — check order
+
+1. **Child table** (`istable = 1`): inherits parent classification; do not add to registry sets.
+2. **Platform-only/system/log/tool?**
+   Examples: system logs, background jobs, data import/export tooling, rename tools, integration credentials/configuration, system health, permission-management pages, global system settings, single global settings.
+   → add to `PLATFORM_ONLY_DOCTYPES` if read/write must be denied; hide from menus. If a platform settings DocType is needed read-only by facility forms, keep it shared read-only and only hide it from menus.
+3. **Facility direct owned?**
+   Has a `company` Link to Company and is business/operational data belonging to one facility.
+   → add to `FACILITY_DIRECT_DOCTYPES`; ensure `company` stamping/query/link validation; decide whether Facility Admin can manage it and update `_desired_custom_permissions`.
+   Special exceptions: per prior decisions `Authorization Rule`, `Email Digest`, `Transaction Deletion Record`, Organization setup (`Branch`, `Department`, `Designation`, `Holiday List`) are facility-admin managed; platform/system exceptions go to step 2.
+4. **Restricted master?**
+   Shared master pattern like Item/Customer/Supplier/Price List with Company Restriction.
+   → add to `FACILITY_RESTRICTED_DOCTYPES`, ensure `Company Restriction` fields/hooks/link rules.
+5. **Optional-company template?**
+   Print/email template that facilities may customize while keeping platform defaults.
+   → add to `FACILITY_OPTIONAL_DOCTYPES`, add custom `company` field through `ensure_optional_template_fields()`, update template tenancy checks/query/menu allowlists/permissions.
+6. **Contact/Address?**
+   → `FACILITY_CONTACT_DOCTYPES`.
+7. **System/user admin?**
+   Company/User/User Permission style.
+   → `FACILITY_SYSTEM_DOCTYPES` and add explicit policy in tenancy.
+8. **Link-owned operational DocType (no own company)?**
+   Ownership derives from a parent/field link (e.g. Item Price, Batch, Workstation, Call Log).
+   → add to `FACILITY_LINK_DOCTYPES`, add `LINK_RULES`, update query/link validation and tests.
+9. **Reference/companion DocType?**
+   Comments, files, versions, communications, notifications, workflow actions,ToDos, etc.
+   → `FACILITY_REFERENCE_DOCTYPES`, update reference field pairs if new field names.
+10. **Shared read-only reference/setup?**
+    Global references/settings not owned by a facility (Role, UOM, Country, Currency, Tax Category, Item Group, Customer Group, Supplier Group, Territory, Payment Terms, Mode of Payment, etc.).
+    → `SHARED_PLATFORM_DOCTYPES`; read-only for facilities, hidden from management menus.
+11. **Anything else**:
+    fail closed. Do not leave unclassified; `test_every_installed_doctype_is_classified` must pass.
+
+## New fields on existing DocTypes
+
+- New `company` field on a standard DocType: decide ownership mode; avoid duplicate custom field if upstream adds field previously created via custom field helper.
+- New company-scoped operational field: update registry/link rules/menu if needed.
+- New setup setting on global Single DocTypes: keep Superadmin-only; if facility-specific behavior is needed, add explicit facility field/child table/doctype rather than exposing a global Single.
+
+## New menu / sidebar / workspace / report / page / dashboard / card
+
+Default for facility roles: **hidden until explicitly approved**.
+
+- Add facility-admin setup item only if it belongs to facility-owned management → update `FACILITY_ADMIN_SIDEBAR_ALLOW` and permissions/tests.
+- Add business module item → ensure module is in `SELECTABLE_MODULES` / `SUPPORT_DOCTYPES_BY_MODULE` if needed; generic menu filters handle read permission and enabled modules.
+- Add platform/system/global setup item → hide from facility roles; if platform-only, add to `PLATFORM_ONLY_DOCTYPES`/`PLATFORM_ONLY_PAGES`.
+- New Workspace page:
+  - selectable business module: gated by enabled modules
+  - non-selectable platform workspace: hidden for facility roles except explicitly allowlisted `Home`
+  - filter workspace content blocks (number cards/charts/shortcuts/quick lists/onboarding) so platform/global data does not leak.
+- New Report:
+  - selectable module enabled → visible if ref DocType allowed
+  - non-selectable/platform report → hidden for facility roles
+  - add to tests if risk of platform data exposure.
+- New Page link/route: add to `PLATFORM_ONLY_PAGES` if platform configuration/editor/wizard/backup style.
+- New Number Card/Chart: verify module is facility-enabled and query respects tenancy; otherwise filter out for facility roles.
+- New Dashboard: non-selectable module dashboards hidden; report/dashboard data must respect tenancy.
+
+## New API routes / client methods
+
+Update `before_request`, `_guard_client_method`, `_guard_doctype_request`, `CLIENT_METHODS`, and form target extraction when relevant.
+
+Rules:
+- `GET` and `QUERY` → read permission
+- `POST` on collection → create
+- `PUT`/`PATCH`/`DELETE` on document → write/delete
+- `/api/v2/document/<DocType>?QUERY` list requests are reads (regression fix `399cffd`)
+- method routes with form `doctype`/`name`/`doc`/`docs` must be guarded
+- uploads/attachments guard attached document write/read
+- report run/export guard report module and ref DocType
+- platform-only DocTypes remain denied
+
+## Permissions matrix updates
+
+In `healthbuk_install._desired_custom_permissions`:
+- facility-owned direct/restricted/contact/link/reference → Facility Admin full flags
+- optional templates → Facility Admin full; Facility User read
+- shared platform setup → Facility Admin read (except platform-only); Facility User read only for base DocTypes
+- platform-only → no Facility Admin/User custom rows; cleanup stale rows
+- superadmin → full flags for every installed non-child DocType
+- User role table permlevel 1 row for Facility Admin remains required for staff role assignment
+
+## Tests to add or update
+
+- classification invariant + registry disjointness
+- facility vs superadmin query/list/get denial for new platform-only DocTypes
+- facility scoping/auto-stamp/immutability for new direct/link/restricted DocTypes
+- menu/boot visibility for superadmin vs Facility Admin vs Facility User
+- report/page/workspace filtering if menu/shell changed
+- API/list QUERY read path if request guards changed
+- optional template read/write shared-vs-own behavior
