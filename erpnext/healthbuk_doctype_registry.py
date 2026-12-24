@@ -218,6 +218,16 @@ FACILITY_OPTIONAL_DOCTYPES = {
 }
 
 # Platform/system-only records. Non-platform users are denied read and write.
+# Shared preference DocTypes whose records belong to one user. A facility user
+# may read/write their own record, never another user's.
+USER_OWNED_SHARED_DOCTYPES = {
+	"Custom Sidebar": ("user",),
+	"Dashboard Settings": ("name",),
+	"List Filter": ("for_user",),
+	"Notification Settings": ("name",),
+	"Workspace Sidebar": ("for_user",),
+}
+
 PLATFORM_ONLY_DOCTYPES = {
 	'Access Log',
 	'Activity Log',

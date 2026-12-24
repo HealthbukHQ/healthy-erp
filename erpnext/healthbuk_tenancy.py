@@ -37,6 +37,7 @@ from erpnext.healthbuk_doctype_registry import (
 	FACILITY_SYSTEM_DOCTYPES,
 	PLATFORM_ONLY_DOCTYPES,
 	SHARED_PLATFORM_DOCTYPES,
+	USER_OWNED_SHARED_DOCTYPES,
 )
 from erpnext.healthbuk_modules import (
 	SELECTABLE_MODULE_SET,
@@ -362,6 +363,30 @@ def _get_doc_link_pairs(doc) -> list[tuple[str, str]]:
 	]
 
 
+def _is_user_owned_shared_doc(doc, user: str) -> bool:
+	fields = USER_OWNED_SHARED_DOCTYPES.get(getattr(doc, "doctype", None))
+	if not fields:
+		return False
+	for field in fields:
+		value = doc.get("name") if field == "name" else doc.get(field)
+		if value and value == user:
+			return True
+	return False
+
+
+def _user_owned_shared_condition_sql(doctype: str, user: str) -> str:
+	table = _table(doctype)
+	user_esc = frappe.db.escape(user)
+	fields = USER_OWNED_SHARED_DOCTYPES.get(doctype) or ("name",)
+	conditions = []
+	for field in fields:
+		if field == "name":
+			conditions.append(f"{table}.`name` = {user_esc}")
+		else:
+			conditions.append(f"{table}.`{field}` = {user_esc}")
+	return "(" + " or ".join(conditions) + ")"
+
+
 # ---------------------------------------------------------------------------
 # Classification
 # ---------------------------------------------------------------------------
@@ -422,6 +447,12 @@ def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 
 		company = doc.get("company")
 		return not company or company in allowed or company in _platform_facilities()
 	if category == "shared":
+		if doctype in USER_OWNED_SHARED_DOCTYPES:
+			try:
+				doc = frappe.get_doc(doctype, name)
+			except Exception:
+				return False
+			return _is_user_owned_shared_doc(doc, frappe.session.user)
 		return bool(_supported_companies(doctype, allowed))
 	if category != "system" and not _supported_companies(doctype, allowed):
 		return False
@@ -855,6 +886,8 @@ def get_permission_query_conditions(user=None, doctype=None):
 		return None
 	if category == "platform":
 		return "1=0"
+	if category == "shared" and doctype in USER_OWNED_SHARED_DOCTYPES:
+		return _user_owned_shared_condition_sql(doctype, user)
 
 	allowed = get_allowed_companies(user) or set()
 	active_allowed = _supported_companies(doctype, allowed)
@@ -958,6 +991,13 @@ def _has_document_permission(doc, ptype: str | None, user: str) -> bool:
 	# no active facility membership, so they can see their own profile.
 	if doc.doctype == "User" and doc.name == user:
 		return True
+
+	if category == "shared" and doc.doctype in USER_OWNED_SHARED_DOCTYPES:
+		if not allowed:
+			return False
+		if doc.is_new():
+			return True
+		return _is_user_owned_shared_doc(doc, user)
 
 	if category == "template":
 		if not allowed or not _supported_companies(doc.doctype, allowed):
@@ -1420,6 +1460,45 @@ def validate_document_policy(doc, method=None):
 		# User.after_insert) are written with ignore_permissions; direct API writes
 		# are still denied by has_permission and the request guards.
 		if doc.flags.ignore_permissions:
+			return
+		if doc.doctype in USER_OWNED_SHARED_DOCTYPES:
+			fields = USER_OWNED_SHARED_DOCTYPES[doc.doctype]
+			if doc.is_new():
+				for field in fields:
+					if field == "name":
+						if doc.get("name") and doc.get("name") != user:
+							frappe.throw(
+								_("You can only create your own preference record."),
+								frappe.PermissionError,
+							)
+						if not doc.get("name"):
+							doc.name = user
+					else:
+						value = doc.get(field)
+						if value and value != user:
+							frappe.throw(
+								_("You can only create your own preference record."),
+								frappe.PermissionError,
+							)
+						doc.set(field, user)
+				return
+			if not _is_user_owned_shared_doc(doc, user):
+				frappe.throw(
+					_("You can only manage your own preference record."),
+					frappe.PermissionError,
+				)
+			previous = doc.get_doc_before_save()
+			if previous:
+				for field in fields:
+					if field == "name":
+						continue
+					if (previous.get(field) or "") != (doc.get(field) or "") and (
+						previous.get(field) or doc.get(field)
+					):
+						frappe.throw(
+							_("Preference record ownership cannot be changed."),
+							frappe.PermissionError,
+						)
 			return
 		if doc.doctype not in FACILITY_MANAGEABLE_SHARED_DOCTYPES:
 			frappe.throw(
@@ -1890,6 +1969,17 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 	if not _supported_companies(doctype, allowed):
 		frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
 	if category == "shared":
+		if doctype in USER_OWNED_SHARED_DOCTYPES:
+			if name and ptype != "create":
+				try:
+					doc = frappe.get_doc(doctype, name)
+				except Exception:
+					return
+				if not _has_document_permission(doc, ptype, user):
+					frappe.throw(
+						_("You do not have access to this document."), frappe.PermissionError
+					)
+			return
 		# Reads of shared setup are fine; write endpoints are refused here.
 		if ptype in WRITE_PTYPES and doctype not in FACILITY_MANAGEABLE_SHARED_DOCTYPES:
 			frappe.throw(

@@ -15,6 +15,7 @@ from erpnext.healthbuk_doctype_registry import (
 	FACILITY_RESTRICTED_DOCTYPES,
 	PLATFORM_ONLY_DOCTYPES,
 	SHARED_PLATFORM_DOCTYPES,
+	USER_OWNED_SHARED_DOCTYPES,
 )
 from erpnext.healthbuk_modules import (
 	DEFAULT_FACILITY_MODULES,
@@ -208,6 +209,12 @@ def _desired_custom_permissions() -> dict[tuple[str, str], dict]:
 		desired[(doctype, FACILITY_ADMIN_ROLE)] = FACILITY_READ_FLAGS
 		if doctype in FACILITY_USER_BASE_DOCTYPES:
 			desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
+
+	# Per-user shared preferences: facility roles can manage their own record;
+	# tenancy hooks enforce that only the owning user can read/write it.
+	for doctype in sorted(USER_OWNED_SHARED_DOCTYPES):
+		desired[(doctype, FACILITY_ADMIN_ROLE)] = FACILITY_ADMIN_FULL_FLAGS
+		desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_USER_REFERENCE_FLAGS
 
 	# The platform superadmin keeps full access to every installed DocType.
 	for doctype in frappe.get_all(

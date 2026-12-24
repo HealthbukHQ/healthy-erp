@@ -659,6 +659,33 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				shared.save()
 
+	def test_user_owned_shared_preferences_are_writable_by_owning_user(self):
+		arena_admin = self._make_user(
+			"_hb_dashboard_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		with self.set_user(arena_admin):
+			doc = frappe.new_doc("Dashboard Settings")
+			doc.name = arena_admin
+			doc.check_permission("write")
+			doc.insert()
+			self.assertTrue(frappe.has_permission("Dashboard Settings", "write", doc=doc))
+			doc.chart_config = "{}"
+			doc.save()
+			other_name = frappe.get_all(
+				"Dashboard Settings",
+				filters={"name": ("!=", arena_admin)},
+				pluck="name",
+				limit=1,
+				ignore_permissions=True,
+			)
+			if other_name:
+				other = frappe.get_doc("Dashboard Settings", other_name[0])
+				self.assertFalse(
+					frappe.has_permission("Dashboard Settings", "write", doc=other)
+				)
+
 	def test_platform_only_records_are_hidden_and_denied(self):
 		arena_admin = self._make_user(
 			"_hb_system_admin@example.com",
