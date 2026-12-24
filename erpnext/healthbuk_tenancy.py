@@ -1082,9 +1082,132 @@ def _validate_links(doc, allowed: set[str], depth: int = 0):
 			_validate_links(row, allowed, depth + 1)
 
 
+def validate_facility_admin_fields(doc, method=None):
+	if doc.doctype != "Company":
+		return
+	email = (doc.get("facility_admin_email") or "").strip().lower()
+	name = (doc.get("facility_admin_name") or "").strip()
+	if name and not email:
+		frappe.throw(
+			_("Facility Admin Email is required when Facility Admin Name is set."),
+			frappe.ValidationError,
+		)
+	if email:
+		from frappe.utils import validate_email_address
+
+		try:
+			validate_email_address(email, throw=True)
+		except Exception:
+			frappe.throw(_("Enter a valid Facility Admin Email."), frappe.ValidationError)
+		doc.set("facility_admin_email", email)
+
+
+def _ensure_facility_admin_roles(user: str):
+	doc = frappe.get_doc("User", user)
+	existing_roles = {row.role for row in (doc.get("roles") or []) if row.get("role")}
+	added = [
+		role
+		for role in (FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE)
+		if role not in existing_roles
+	]
+	if not added:
+		return
+	for role in added:
+		doc.append("roles", {"role": role})
+	doc.flags.ignore_permissions = True
+	doc.flags.ignore_validate = True
+	doc.save(ignore_permissions=True)
+
+
+def assign_facility_admin(doc, method=None):
+	"""Create or promote a facility admin when a Facility is created/updated."""
+	if doc.doctype != "Company":
+		return
+	email = (doc.get("facility_admin_email") or "").strip().lower()
+	if not email:
+		return
+	previous = doc.get_doc_before_save()
+	if (
+		not getattr(doc.flags, "in_insert", False)
+		and previous
+		and (previous.get("facility_admin_email") or "").strip().lower() == email
+	):
+		return
+	if not is_platform_admin(frappe.session.user):
+		frappe.throw(
+			_("Only the HealthBuk superadmin can assign a Facility Admin."),
+			frappe.PermissionError,
+		)
+
+	admin_name = (doc.get("facility_admin_name") or "").strip()
+	if not admin_name:
+		admin_name = email.split("@", 1)[0].replace(".", " ").replace("_", " ").title()
+
+	user = frappe.db.get_value("User", {"email": email}, "name")
+	if not user:
+		user = frappe.db.get_value("User", email, "name")
+	if user:
+		if (
+			user in ("Administrator", "Guest")
+			or is_platform_admin(user)
+			or set(frappe.get_roles(user)).intersection(FORBIDDEN_FACILITY_ROLES)
+		):
+			frappe.throw(
+				_("Cannot add a platform administrator as a Facility Admin."),
+				frappe.ValidationError,
+			)
+		other_facilities = _get_user_company_permissions(user) - {doc.name}
+		if other_facilities:
+			frappe.throw(
+				_("User {0} already belongs to another facility.").format(email),
+				frappe.ValidationError,
+			)
+		_ensure_facility_admin_roles(user)
+	else:
+		user_doc = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": admin_name,
+				"enabled": 1,
+				"send_welcome_email": 1,
+				"user_type": "System User",
+				"roles": [
+					{"role": FACILITY_ADMIN_ROLE},
+					{"role": FACILITY_USER_ROLE},
+				],
+			}
+		)
+		user_doc.flags.ignore_permissions = True
+		user_doc.insert()
+		user = user_doc.name
+
+	from frappe.permissions import add_user_permission
+
+	previous_skip = getattr(frappe.flags, "healthbuk_skip_policy", False)
+	frappe.flags.healthbuk_skip_policy = True
+	try:
+		add_user_permission(
+			"Company",
+			doc.name,
+			user,
+			ignore_permissions=True,
+			is_default=1,
+		)
+	finally:
+		frappe.flags.healthbuk_skip_policy = previous_skip
+
+	frappe.defaults.set_user_default("company", doc.name, user=user)
+	frappe.cache.hdel("user_permissions", user)
+	frappe.cache.hdel("bootinfo", user)
+	clear_module_cache()
+
+
 def validate_document_policy(doc, method=None):
 	if _should_skip_policy(doc):
 		return
+	if doc.doctype == "Company":
+		validate_facility_admin_fields(doc)
 	user = frappe.session.user
 	if is_platform_admin(user):
 		return
@@ -1130,6 +1253,8 @@ def validate_document_policy(doc, method=None):
 					"abbr",
 					"parent_company",
 					"is_group",
+					"facility_admin_name",
+					"facility_admin_email",
 				}
 				for fieldname in protected:
 					if previous.get(fieldname) != doc.get(fieldname):

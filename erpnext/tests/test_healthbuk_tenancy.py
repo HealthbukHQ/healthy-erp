@@ -37,6 +37,7 @@ from erpnext.healthbuk_tenancy import (
 	classify_doctype,
 	extend_bootinfo,
 	get_allowed_companies,
+	get_default_company_for_user,
 	get_permission_query_conditions,
 	is_platform_admin,
 	validate_document_policy,
@@ -477,6 +478,59 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		with self.set_user(arena_admin):
 			with self.assertRaises(frappe.PermissionError):
 				validate_document_policy(arena_account)
+
+	def test_creating_facility_can_assign_facility_admin(self):
+		superadmin = self._make_user(
+			"_hb_facility_creator@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		admin_email = "_hb_first_facility_admin@example.com"
+		with self.set_user(superadmin):
+			company = frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": "_Test Admin Facility",
+					"abbr": "_TAF",
+					"default_currency": "GHS",
+					"country": "Ghana",
+					"chart_of_accounts": "Standard",
+					"create_chart_of_accounts_based_on": "Standard Template",
+					"facility_admin_name": "Facility Admin",
+					"facility_admin_email": admin_email,
+					"enabled_modules": [{"module_name": "Accounts"}],
+				}
+			).insert()
+
+		admin = frappe.db.get_value("User", {"email": admin_email}, "name")
+		self.assertTrue(admin)
+		roles = set(frappe.get_roles(admin))
+		self.assertTrue({FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE}.issubset(roles))
+		self.assertNotIn("System Manager", roles)
+		self.assertNotIn("Administrator", roles)
+		self.assertEqual(get_allowed_companies(admin), {company.name})
+		self.assertEqual(
+			frappe.get_all(
+				"User Permission",
+				filters={"user": admin, "allow": "Company"},
+				pluck="for_value",
+				ignore_permissions=True,
+			),
+			[company.name],
+		)
+		self.assertEqual(get_default_company_for_user(admin), company.name)
+
+		with self.set_user(admin):
+			self.assertEqual(
+				frappe.get_list("Company", pluck="name", limit_page_length=0),
+				[company.name],
+			)
+			self.assertEqual(
+				frappe.get_list(
+					"Account", pluck="company", distinct=True, limit_page_length=0
+				),
+				[company.name],
+			)
+			self.assertTrue(frappe.has_permission("User", "create"))
 
 	def test_bootinfo_filters_hidden_companies_and_disabled_modules(self):
 		arena_admin = self._make_user(

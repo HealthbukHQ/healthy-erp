@@ -15,6 +15,9 @@
   "abbr",
   "is_platform_facility",
   "enabled_modules",
+  "section_break_facility_admin",
+  "facility_admin_name",
+  "facility_admin_email",
   "default_currency",
   "country",
   "is_group",
@@ -197,6 +200,26 @@
    "fieldtype": "Table",
    "label": "Enabled Modules",
    "options": "Facility Module"
+  },
+  {
+   "collapsible": 1,
+   "description": "Create or assign the initial facility administrator when this facility is created. The user is given the Facility Admin role and access only to this facility.",
+   "fieldname": "section_break_facility_admin",
+   "fieldtype": "Section Break",
+   "label": "Facility Admin"
+  },
+  {
+   "description": "Admin first/full name. If the email already belongs to a user, that user receives Facility Admin access to this facility.",
+   "fieldname": "facility_admin_name",
+   "fieldtype": "Data",
+   "label": "Admin Name"
+  },
+  {
+   "description": "Email of the facility admin. If no user exists, a Facility Admin user is created and invited by email.",
+   "fieldname": "facility_admin_email",
+   "fieldtype": "Data",
+   "label": "Admin Email",
+   "options": "Email"
   },
   {
    "bold": 1,
