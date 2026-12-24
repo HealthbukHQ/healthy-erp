@@ -8,6 +8,7 @@ from frappe.utils import cint
 
 import erpnext.accounts.utils
 from erpnext.accounts.default_accounts import get_purposes
+from erpnext.healthbuk import get_deployment_mode
 from erpnext.stock.doctype.price_list.price_list import is_price_list_enabled
 
 BOOT_COMPANY_FIELDS = (
@@ -31,6 +32,8 @@ READABLE_COMPANY_FIELDS = (
 
 def boot_session(bootinfo):
 	"""boot session - send website info if guest"""
+
+	bootinfo.healthbuk_deployment_mode = get_deployment_mode()
 
 	if frappe.session["user"] != "Guest":
 		update_page_info(bootinfo)

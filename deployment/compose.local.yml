@@ -23,6 +23,8 @@
 # NEVER run `docker compose ... down -v`, that deletes the volumes (and your data).
 
 x-app-mount: &app-mount "${HEALTHBUK_APP_PATH:-../healthy-erp}:/home/frappe/frappe-bench/apps/erpnext"
+x-healthbuk-env: &healthbuk-env
+  HEALTHBUK_DEPLOYMENT_MODE: "${HEALTHBUK_DEPLOYMENT_MODE:-cloud}"
 
 services:
   backend:
@@ -35,6 +37,7 @@ services:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *healthbuk-env
     volumes:
       - *app-mount
       - erpnext-node-modules:/home/frappe/frappe-bench/apps/erpnext/node_modules
@@ -50,6 +53,7 @@ services:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *healthbuk-env
     volumes:
       - *app-mount
 
@@ -62,6 +66,7 @@ services:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *healthbuk-env
     volumes:
       - *app-mount
 
@@ -74,6 +79,7 @@ services:
       GIT_CONFIG_COUNT: "1"
       GIT_CONFIG_KEY_0: safe.directory
       GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *healthbuk-env
     volumes:
       - *app-mount
 
@@ -88,6 +94,10 @@ services:
     restart: unless-stopped
     deploy:
       restart_policy: !reset
+    volumes:
+      # nginx serves /assets/erpnext from this path; mount the checkout so
+      # rebranded images and built assets are visible without rebuilding the image.
+      - "${HEALTHBUK_APP_PATH:-../healthy-erp}/erpnext/public:/home/frappe/frappe-bench/apps/erpnext/erpnext/public"
     ports: !override
       - "${HEALTHBUK_PORT:-8080}:8080"
 

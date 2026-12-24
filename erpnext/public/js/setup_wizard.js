@@ -16,10 +16,8 @@ frappe.setup.on("before_load", function () {
 	}
 
 	let slides = erpnext.setup.slides_settings;
-	// HR trials get the HRMS persona step instead
-	if (frappe.boot.hr_only_setup) {
-		slides = slides.filter((slide) => slide.name !== "persona");
-	}
+	// HealthBuk: the persona questions are telemetry only, skip them.
+	slides = slides.filter((slide) => slide.name !== "persona");
 	slides.map(frappe.setup.add_slide);
 });
 
@@ -120,18 +118,18 @@ erpnext.setup.slides_settings = [
 	{
 		// Organization
 		name: "organization",
-		title: __("Set up your company"),
-		help: __("We'll use these to create your company and its accounts."),
+		title: __("Set up your facility"),
+		help: __("We'll use these to create your facility and its accounts."),
 		fields: [
 			{
 				fieldname: "company_name",
-				label: __("Company Name"),
+				label: __("Facility Name"),
 				fieldtype: "Data",
 				reqd: 1,
 			},
 			{
 				fieldname: "company_abbr",
-				label: __("Company Abbreviation"),
+				label: __("Facility Abbreviation"),
 				fieldtype: "Data",
 				reqd: 1,
 				description: __("A short code added to account names, like Cash - AC."),
@@ -157,6 +155,22 @@ erpnext.setup.slides_settings = [
 		before_show: function () {
 			this.load_chart_of_accounts(this);
 			this.set_fy_dates(this);
+			this.apply_deployment_defaults(this);
+		},
+
+		apply_deployment_defaults: function (slide) {
+			// On the shared HealthBuk platform the superadmin's first facility
+			// is HealthBuk itself.  A self-hosted installation enters its own
+			// hospital details instead.
+			if (frappe.boot.healthbuk_deployment_mode !== "cloud") {
+				return;
+			}
+			const facility_name = slide.get_field("company_name");
+			const facility_abbr = slide.get_field("company_abbr");
+			facility_name.set_value("HealthBuk");
+			facility_abbr.set_value("HB");
+			facility_name.$input?.prop("readonly", true);
+			facility_abbr.$input?.prop("readonly", true);
 		},
 
 		validate: function () {
@@ -165,7 +179,7 @@ erpnext.setup.slides_settings = [
 			}
 
 			if ((this.values.company_name || "").toLowerCase() == "company") {
-				frappe.msgprint(__("Please pick a company name other than Company."));
+				frappe.msgprint(__("Please pick a facility name other than Company."));
 				return false;
 			}
 			if (!this.values.company_abbr) {

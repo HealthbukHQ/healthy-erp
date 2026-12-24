@@ -27,6 +27,7 @@ class HolidayList(Document):
 		from erpnext.setup.doctype.holiday.holiday import Holiday
 
 		color: DF.Color | None
+		company: DF.Link
 		country: DF.Autocomplete | None
 		from_date: DF.Date
 		holiday_list_name: DF.Data
@@ -40,7 +41,23 @@ class HolidayList(Document):
 		]
 	# end: auto-generated types
 
+	def autoname(self):
+		if not self.company:
+			try:
+				from erpnext.healthbuk_tenancy import get_default_company_for_user
+
+				self.company = get_default_company_for_user(frappe.session.user) or None
+			except Exception:
+				pass
+		if self.company:
+			abbr = frappe.get_cached_value("Company", self.company, "abbr")
+			self.name = f"{self.holiday_list_name} - {abbr}"
+		else:
+			self.name = self.holiday_list_name
+
 	def validate(self):
+		if not self.is_new() and self.has_value_changed("company"):
+			frappe.throw(_("Holiday List company cannot be changed"))
 		self.validate_days()
 		self.update_total_holidays()
 		self.validate_duplicate_date()

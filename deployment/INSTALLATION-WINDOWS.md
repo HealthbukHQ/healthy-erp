@@ -25,6 +25,20 @@ A Docker stack with these containers:
 The site inside is called `frontend`. The ERPNext code comes from the `healthy-erp` folder and is
 mounted into the containers, so the code in the ZIP is what runs.
 
+### Deployment mode
+
+Before starting, set the mode in `deployment\.env`:
+
+```dotenv
+HEALTHBUK_DEPLOYMENT_MODE=cloud
+```
+
+- `cloud` - shared HealthBuk platform, many facilities, superadmin.
+- `self_hosted` - single-tenant installation for one hospital/facility.
+
+For a hospital running its own copy, use `self_hosted`. Default is `cloud`.
+You can also set it on the bench: `bench --site frontend set-config healthbuk_deployment_mode self_hosted`.
+
 ## 1. Prerequisites
 
 - Windows 10/11 (64-bit), virtualization enabled in the BIOS

@@ -1,0 +1,22 @@
+/* HealthBuk: bounce the logo on the desk loading screen. */
+@keyframes healthbuk-splash-bounce {
+	0%,
+	100% {
+		transform: translateY(0);
+	}
+	50% {
+		transform: translateY(-12px);
+	}
+}
+
+.splash img {
+	animation: healthbuk-splash-bounce 1.2s ease-in-out infinite;
+	transform-origin: center;
+	will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.splash img {
+		animation: none;
+	}
+}

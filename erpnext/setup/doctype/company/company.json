@@ -4,7 +4,7 @@
  "allow_rename": 1,
  "autoname": "field:company_name",
  "creation": "2022-01-25 10:29:55.938239",
- "description": "A legal entity with its own books, like your business or a subsidiary.",
+ "description": "A facility with its own books, like a hospital, clinic or subsidiary.",
  "doctype": "DocType",
  "document_type": "Setup",
  "documentation": "https://docs.frappe.io/erpnext/user/manual/en/company-setup",
@@ -13,6 +13,12 @@
   "details",
   "company_name",
   "abbr",
+  "is_platform_facility",
+  "enabled_modules",
+  "section_break_facility_admin",
+  "facility_admin_name",
+  "facility_admin_email",
+  "facility_admin_password",
   "default_currency",
   "country",
   "is_group",
@@ -165,7 +171,7 @@
   {
    "fieldname": "company_name",
    "fieldtype": "Data",
-   "label": "Company",
+   "label": "Facility",
    "oldfieldname": "company_name",
    "oldfieldtype": "Data",
    "reqd": 1,
@@ -174,11 +180,54 @@
   {
    "fieldname": "abbr",
    "fieldtype": "Data",
-   "label": "Abbr",
+   "label": "Facility Abbreviation",
    "oldfieldname": "abbr",
    "oldfieldtype": "Data",
    "reqd": 1,
    "set_only_once": 1
+  },
+  {
+   "default": "0",
+   "description": "HealthBuk's own operating facility. This is not a customer facility.",
+   "fieldname": "is_platform_facility",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Platform Facility",
+   "read_only": 1
+  },
+  {
+   "description": "Modules this facility may use. Accounts is enabled by default and can be removed by the HealthBuk superadmin.",
+   "fieldname": "enabled_modules",
+   "fieldtype": "Table",
+   "label": "Enabled Modules",
+   "options": "Facility Module"
+  },
+  {
+   "collapsible": 1,
+   "description": "Create or assign the initial facility administrator when this facility is created. The user is given the Facility Admin role and access only to this facility.",
+   "fieldname": "section_break_facility_admin",
+   "fieldtype": "Section Break",
+   "label": "Facility Admin"
+  },
+  {
+   "description": "Admin first/full name. If the email already belongs to a user, that user receives Facility Admin access to this facility.",
+   "fieldname": "facility_admin_name",
+   "fieldtype": "Data",
+   "label": "Admin Name"
+  },
+  {
+   "description": "Email of the facility admin. If no user exists, a Facility Admin user is created and invited by email.",
+   "fieldname": "facility_admin_email",
+   "fieldtype": "Data",
+   "label": "Admin Email",
+   "options": "Email"
+  },
+  {
+   "description": "Optional initial password for the facility admin. Leave blank to send a welcome email instead. Enter a new password on an existing facility to reset the admin's password.",
+   "fieldname": "facility_admin_password",
+   "fieldtype": "Password",
+   "label": "Admin Password",
+   "no_copy": 1
   },
   {
    "bold": 1,
@@ -207,19 +256,19 @@
    "fieldname": "parent_company",
    "fieldtype": "Link",
    "ignore_user_permissions": 1,
-   "label": "Parent Company",
+   "label": "Parent Facility",
    "options": "Company"
   },
   {
    "fieldname": "company_logo",
    "fieldtype": "Attach Image",
    "hidden": 1,
-   "label": "Company Logo"
+   "label": "Facility Logo"
   },
   {
    "fieldname": "company_description",
    "fieldtype": "Text Editor",
-   "label": "Company Description"
+   "label": "Facility Description"
   },
   {
    "fieldname": "sales_settings",
@@ -314,7 +363,7 @@
    "fieldname": "existing_company",
    "fieldtype": "Link",
    "ignore_user_permissions": 1,
-   "label": "Existing Company ",
+   "label": "Existing Facility",
    "no_copy": 1,
    "options": "Company"
   },
@@ -448,7 +497,7 @@
    "depends_on": "eval:doc.parent_company",
    "fieldname": "allow_account_creation_against_child_company",
    "fieldtype": "Check",
-   "label": "Allow Account Creation Against Child Company"
+   "label": "Allow Account Creation Against Child Facility"
   },
   {
    "depends_on": "eval:!doc.__islocal",

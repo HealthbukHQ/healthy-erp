@@ -1,22 +1,22 @@
 app_name = "erpnext"
-app_title = "ERPNext"
+app_title = "HealthBuk ERP"
 app_publisher = "Frappe Technologies Pvt. Ltd."
-app_description = """ERP made simple"""
-app_icon = "fa fa-th"
-app_color = "#e74c3c"
+app_description = """HealthBuk ERP - healthcare management for hospitals and clinics"""
+app_icon = "fa fa-heart-pulse"
+app_color = "#5b2c83"
 app_email = "hello@frappe.io"
 app_license = "GNU General Public License (v3)"
 source_link = "https://github.com/frappe/erpnext"
-app_logo_url = "/assets/erpnext/images/erpnext-logo.svg"
+app_logo_url = "/assets/erpnext/images/healthbuk-logo.png"
 app_home = "/desk/home"
 
 add_to_apps_screen = [
 	{
 		"name": app_name,
-		"logo": "/assets/erpnext/images/erpnext-logo.svg",
+		"logo": "/assets/erpnext/images/healthbuk-logo.png",
 		"title": app_title,
 		"route": app_home,
-		"setup_wizard_text": "Let's give your business a home.",
+		"setup_wizard_text": "Let's set up HealthBuk ERP for your facility.",
 		"has_permission": "erpnext.check_app_permission",
 		"sequence_id": 1,
 	}
@@ -47,8 +47,8 @@ code_only_modules = {
 
 develop_version = "17.x.x-develop"
 
-app_include_js = "erpnext.bundle.js"
-app_include_css = "erpnext.bundle.css"
+app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/healthbuk_version.js"]
+app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/healthbuk-splash.css"]
 web_include_css = "erpnext-web.bundle.css"
 email_css = "email_erpnext.bundle.css"
 
@@ -105,6 +105,7 @@ welcome_email = "erpnext.setup.utils.welcome_email"
 # setup wizard
 setup_wizard_requires = "assets/erpnext/js/setup_wizard.js"
 setup_wizard_stages = "erpnext.setup.setup_wizard.setup_wizard.get_setup_stages"
+setup_wizard_complete = "erpnext.healthbuk_tenancy.after_setup_wizard"
 
 before_install = "erpnext.setup.utils.validate_payments_compatibility"
 after_install = "erpnext.setup.install.after_install"
@@ -115,7 +116,10 @@ after_app_uninstall = "erpnext.setup.install.after_app_uninstall"
 # tests still use emails as user IDs
 email_as_user_id_in_tests = True
 
-after_migrate = "erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions"
+after_migrate = [
+	"erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions",
+	"erpnext.healthbuk_install.after_migrate",
+]
 
 before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
 
@@ -126,11 +130,15 @@ never_skip_patches = [
 ]
 
 boot_session = "erpnext.startup.boot.boot_session"
+before_request = "erpnext.healthbuk_tenancy.before_request"
 notification_config = "erpnext.startup.notifications.get_notification_config"
 filters_config = "erpnext.startup.filters.get_filters_config"
 additional_print_settings = "erpnext.controllers.print_settings.get_print_settings"
 
-on_session_creation = "erpnext.portal.utils.create_customer_or_supplier"
+on_session_creation = [
+	"erpnext.portal.utils.create_customer_or_supplier",
+	"erpnext.healthbuk_tenancy.on_session_creation",
+]
 
 treeviews = [
 	"Account",
@@ -167,8 +175,8 @@ calendars = ["Task", "Work Order", "Sales Order", "Holiday List", "ToDo"]
 website_generators = ["BOM", "Sales Partner"]
 
 website_context = {
-	"favicon": "/assets/erpnext/images/erpnext-favicon.svg",
-	"splash_image": "/assets/erpnext/images/erpnext-logo.svg",
+	"favicon": "/assets/erpnext/images/healthbuk-logo.png",
+	"splash_image": "/assets/erpnext/images/healthbuk-logo.png",
 }
 
 # nosemgrep
@@ -208,6 +216,7 @@ permission_query_conditions = {
 	"Item": "erpnext.stock.doctype.company_restriction.company_restriction.get_permission_query_conditions",
 	"Customer": "erpnext.stock.doctype.company_restriction.company_restriction.get_permission_query_conditions",
 	"Supplier": "erpnext.stock.doctype.company_restriction.company_restriction.get_permission_query_conditions",
+	"Price List": "erpnext.stock.doctype.company_restriction.company_restriction.get_permission_query_conditions",
 	"Voice Call Settings": "erpnext.telephony.doctype.voice_call_settings.voice_call_settings.get_permission_query_conditions",
 	"Call Log": "erpnext.telephony.doctype.call_log.call_log.get_permission_query_conditions",
 	"Activity Cost": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
@@ -220,7 +229,10 @@ permission_query_conditions = {
 	"Process Period Closing Voucher": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
 	"Process Subscription": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
 	"Project Update": "erpnext.controllers.linked_company_permission.get_permission_query_conditions",
-	"*": "erpnext.stock.doctype.company_restriction.company_restriction.get_inherited_permission_query_conditions",
+	"*": [
+		"erpnext.stock.doctype.company_restriction.company_restriction.get_inherited_permission_query_conditions",
+		"erpnext.healthbuk_tenancy.get_permission_query_conditions",
+	],
 }
 
 has_permission = {
@@ -230,6 +242,7 @@ has_permission = {
 	"Item": "erpnext.stock.doctype.company_restriction.company_restriction.has_permission",
 	"Customer": "erpnext.stock.doctype.company_restriction.company_restriction.has_permission",
 	"Supplier": "erpnext.stock.doctype.company_restriction.company_restriction.has_permission",
+	"Price List": "erpnext.stock.doctype.company_restriction.company_restriction.has_permission",
 	"Voice Call Settings": "erpnext.telephony.doctype.voice_call_settings.voice_call_settings.has_permission",
 	"Call Log": "erpnext.telephony.doctype.call_log.call_log.has_permission",
 	"Activity Cost": "erpnext.controllers.linked_company_permission.has_permission",
@@ -242,7 +255,10 @@ has_permission = {
 	"Process Period Closing Voucher": "erpnext.controllers.linked_company_permission.has_permission",
 	"Process Subscription": "erpnext.controllers.linked_company_permission.has_permission",
 	"Project Update": "erpnext.controllers.linked_company_permission.has_permission",
-	"*": "erpnext.stock.doctype.company_restriction.company_restriction.has_inherited_permission",
+	"*": [
+		"erpnext.stock.doctype.company_restriction.company_restriction.has_inherited_permission",
+		"erpnext.healthbuk_tenancy.has_permission",
+	],
 }
 
 has_website_permission = {
@@ -285,6 +301,7 @@ sqlite_search = ["erpnext.stock.doctype.item.item_search.ItemSearch"]
 doc_events = {
 	"*": {
 		"validate": [
+			"erpnext.healthbuk_tenancy.validate_document_policy",
 			"erpnext.support.doctype.service_level_agreement.service_level_agreement.apply",
 			"erpnext.setup.doctype.transaction_deletion_record.transaction_deletion_record.check_for_running_deletion_job",
 			"erpnext.stock.doctype.company_restriction.company_restriction.validate_transaction_company",
@@ -293,14 +310,16 @@ doc_events = {
 	tuple(period_closing_doctypes): {
 		"validate": "erpnext.accounts.doctype.accounting_period.accounting_period.validate_accounting_period_on_doc_save",
 	},
-	("Item", "Customer", "Supplier"): {
+	("Item", "Customer", "Supplier", "Price List"): {
 		"validate": "erpnext.stock.doctype.company_restriction.company_restriction.validate_allowed_companies",
 	},
 	"User": {
 		"validate": "erpnext.setup.doctype.employee.employee.validate_employee_role",
+		"after_insert": "erpnext.healthbuk_tenancy.after_insert_user_policy",
 		"on_update": [
 			"erpnext.portal.utils.set_default_role",
 			"erpnext.setup.doctype.employee.employee.update_preferred_email",
+			"erpnext.healthbuk_tenancy.clear_user_caches",
 		],
 	},
 	"Communication": {
@@ -340,6 +359,11 @@ doc_events = {
 	},
 	"Company": {
 		"after_rename": "erpnext.regional.rename_vat_settings",
+		"on_update": [
+			"erpnext.healthbuk_tenancy.clear_company_caches",
+			"erpnext.healthbuk_tenancy.seed_facility_designations",
+			"erpnext.healthbuk_tenancy.assign_facility_admin",
+		],
 	},
 	"Address": {
 		"validate": [
@@ -462,13 +486,13 @@ scheduler_events = {
 	],
 }
 
-email_brand_image = "assets/erpnext/images/erpnext-logo.jpg"
+email_brand_image = "assets/erpnext/images/healthbuk-logo.png"
 
 default_mail_footer = """
 	<span>
 		Sent via
 		<a class="text-muted" href="https://frappe.io/erpnext?source=via_email_footer" target="_blank">
-			ERPNext
+			HealthBuk ERP
 		</a>
 	</span>
 """
@@ -640,6 +664,7 @@ additional_timeline_content = {"*": ["erpnext.telephony.doctype.call_log.call_lo
 extend_bootinfo = [
 	"erpnext.support.doctype.service_level_agreement.service_level_agreement.add_sla_doctypes",
 	"erpnext.startup.boot.bootinfo",
+	"erpnext.healthbuk_tenancy.extend_bootinfo",
 ]
 
 

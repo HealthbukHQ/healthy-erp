@@ -43,6 +43,9 @@ from erpnext.stock.utils import check_pending_reposting
 
 
 class Company(NestedSet):
+	# NOTE: This DocType is named Company internally. The HealthBuk UI presents
+	# it as "Facility". Do not rename the DocType without a full accounting
+	# migration - every ledger, tax and report row references "Company".
 	# begin: auto-generated types
 	# This code is auto-generated. Do not modify anything in this block.
 
@@ -188,6 +191,11 @@ class Company(NestedSet):
 		return exists
 
 	def validate(self):
+		from erpnext.healthbuk import validate_single_facility
+		from erpnext.healthbuk_modules import validate_facility_modules
+
+		validate_single_facility(self)
+		validate_facility_modules(self)
 		old_doc = self.get_doc_before_save()
 		for field, module in (("default_selling_terms", "selling"), ("default_buying_terms", "buying")):
 			if not old_doc or self.get(field) != old_doc.get(field):
