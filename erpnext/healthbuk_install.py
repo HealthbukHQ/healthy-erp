@@ -419,6 +419,10 @@ def ensure_healthbuk_setup():
 	ensure_custom_permissions()
 	ensure_superadmin()
 	clear_module_cache()
+	try:
+		frappe.cache.delete_key("bootinfo")
+	except Exception:
+		pass
 	frappe.clear_cache()
 
 
@@ -430,4 +434,8 @@ def after_migrate():
 	ensure_custom_permissions()
 	ensure_superadmin()
 	clear_module_cache()
+	try:
+		frappe.cache.delete_key("bootinfo")
+	except Exception:
+		pass
 	frappe.clear_cache()
