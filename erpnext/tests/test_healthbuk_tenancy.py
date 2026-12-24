@@ -82,6 +82,23 @@ class TestHealthBukDoctypeClassification(IntegrationTestCase):
 
 
 class TestHealthBukTenancy(IntegrationTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		if not frappe.db.exists("Company", ARENA):
+			frappe.get_doc(
+				{
+					"doctype": "Company",
+					"company_name": ARENA,
+					"abbr": "AH",
+					"default_currency": "GHS",
+					"country": "Ghana",
+					"chart_of_accounts": "Standard",
+					"create_chart_of_accounts_based_on": "Standard Template",
+					"enabled_modules": [{"module_name": "Accounts"}],
+				}
+			).insert(ignore_permissions=True)
+
 	def tearDown(self):
 		clear_module_cache()
 		if hasattr(frappe.local, "healthbuk_cache"):
@@ -485,6 +502,7 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			[SUPERADMIN_ROLE, "System Manager"],
 		)
 		admin_email = "_hb_first_facility_admin@example.com"
+		admin_password = "FacilityAdmin@123"
 		with self.set_user(superadmin):
 			company = frappe.get_doc(
 				{
@@ -497,12 +515,19 @@ class TestHealthBukTenancy(IntegrationTestCase):
 					"create_chart_of_accounts_based_on": "Standard Template",
 					"facility_admin_name": "Facility Admin",
 					"facility_admin_email": admin_email,
+					"facility_admin_password": admin_password,
 					"enabled_modules": [{"module_name": "Accounts"}],
 				}
 			).insert()
 
 		admin = frappe.db.get_value("User", {"email": admin_email}, "name")
 		self.assertTrue(admin)
+		from frappe.utils.password import check_password
+
+		self.assertTrue(check_password(admin, admin_password))
+		self.assertFalse(
+			frappe.db.get_value("Company", company.name, "facility_admin_password")
+		)
 		roles = set(frappe.get_roles(admin))
 		self.assertTrue({FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE}.issubset(roles))
 		self.assertNotIn("System Manager", roles)
@@ -518,6 +543,17 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			[company.name],
 		)
 		self.assertEqual(get_default_company_for_user(admin), company.name)
+
+		# The facility admin password can be reset from the facility later.
+		new_password = "FacilityAdmin@456"
+		with self.set_user(superadmin):
+			company_doc = frappe.get_doc("Company", company.name)
+			company_doc.facility_admin_password = new_password
+			company_doc.save()
+		self.assertTrue(check_password(admin, new_password))
+		self.assertFalse(
+			frappe.db.get_value("Company", company.name, "facility_admin_password")
+		)
 
 		with self.set_user(admin):
 			self.assertEqual(

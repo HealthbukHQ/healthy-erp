@@ -18,6 +18,7 @@
   "section_break_facility_admin",
   "facility_admin_name",
   "facility_admin_email",
+  "facility_admin_password",
   "default_currency",
   "country",
   "is_group",
@@ -220,6 +221,13 @@
    "fieldtype": "Data",
    "label": "Admin Email",
    "options": "Email"
+  },
+  {
+   "description": "Optional initial password for the facility admin. Leave blank to send a welcome email instead. Enter a new password on an existing facility to reset the admin's password.",
+   "fieldname": "facility_admin_password",
+   "fieldtype": "Password",
+   "label": "Admin Password",
+   "no_copy": 1
   },
   {
    "bold": 1,

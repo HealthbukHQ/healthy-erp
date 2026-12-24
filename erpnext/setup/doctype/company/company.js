@@ -32,6 +32,7 @@ frappe.ui.form.on("Company", {
 			frm.set_df_property("enabled_modules", "read_only", 1);
 			frm.set_df_property("facility_admin_name", "read_only", 1);
 			frm.set_df_property("facility_admin_email", "read_only", 1);
+			frm.set_df_property("facility_admin_password", "read_only", 1);
 		}
 		if (frm.doc.__islocal) {
 			frm.set_value("reporting_currency", "");

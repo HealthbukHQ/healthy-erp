@@ -1100,6 +1100,15 @@ def validate_facility_admin_fields(doc, method=None):
 		except Exception:
 			frappe.throw(_("Enter a valid Facility Admin Email."), frappe.ValidationError)
 		doc.set("facility_admin_email", email)
+	password = doc.get("facility_admin_password")
+	if password and not doc.is_dummy_password(password):
+		if not email:
+			frappe.throw(
+				_("Facility Admin Email is required when an Admin Password is set."),
+				frappe.ValidationError,
+			)
+		# Stash the plain password before Frappe stores it in __Auth and masks it.
+		doc.flags.healthbuk_facility_admin_password = password
 
 
 def _ensure_facility_admin_roles(user: str):
@@ -1127,10 +1136,12 @@ def assign_facility_admin(doc, method=None):
 	if not email:
 		return
 	previous = doc.get_doc_before_save()
+	password = getattr(doc.flags, "healthbuk_facility_admin_password", None)
 	if (
 		not getattr(doc.flags, "in_insert", False)
 		and previous
 		and (previous.get("facility_admin_email") or "").strip().lower() == email
+		and not password
 	):
 		return
 	if not is_platform_admin(frappe.session.user):
@@ -1163,6 +1174,10 @@ def assign_facility_admin(doc, method=None):
 				frappe.ValidationError,
 			)
 		_ensure_facility_admin_roles(user)
+		if password:
+			from frappe.utils.password import update_password
+
+			update_password(user=user, pwd=password)
 	else:
 		user_doc = frappe.get_doc(
 			{
@@ -1170,12 +1185,13 @@ def assign_facility_admin(doc, method=None):
 				"email": email,
 				"first_name": admin_name,
 				"enabled": 1,
-				"send_welcome_email": 1,
+				"send_welcome_email": 0 if password else 1,
 				"user_type": "System User",
 				"roles": [
 					{"role": FACILITY_ADMIN_ROLE},
 					{"role": FACILITY_USER_ROLE},
 				],
+				**({"new_password": password} if password else {}),
 			}
 		)
 		user_doc.flags.ignore_permissions = True
@@ -1201,6 +1217,19 @@ def assign_facility_admin(doc, method=None):
 	frappe.cache.hdel("user_permissions", user)
 	frappe.cache.hdel("bootinfo", user)
 	clear_module_cache()
+	if password:
+		from frappe.utils.password import remove_encrypted_password
+
+		remove_encrypted_password("Company", doc.name, "facility_admin_password")
+		frappe.db.set_value(
+			"Company",
+			doc.name,
+			"facility_admin_password",
+			None,
+			update_modified=False,
+		)
+		doc.set("facility_admin_password", None)
+		doc.flags.healthbuk_facility_admin_password = None
 
 
 def validate_document_policy(doc, method=None):
@@ -1255,6 +1284,7 @@ def validate_document_policy(doc, method=None):
 					"is_group",
 					"facility_admin_name",
 					"facility_admin_email",
+					"facility_admin_password",
 				}
 				for fieldname in protected:
 					if previous.get(fieldname) != doc.get(fieldname):
