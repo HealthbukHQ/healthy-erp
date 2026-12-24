@@ -612,3 +612,4 @@ erpnext.patches.v17_0.unflag_unpacked_product_bundle_rows
 erpnext.patches.v17_0.set_healthbuk_branding
 erpnext.patches.v17_0.set_platform_facility
 erpnext.patches.v17_0.setup_healthbuk_tenancy
+erpnext.patches.v17_0.align_healthbuk_facility_setup

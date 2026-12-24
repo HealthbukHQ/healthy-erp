@@ -2,7 +2,6 @@
  "actions": [],
  "allow_import": 1,
  "allow_rename": 1,
- "autoname": "field:holiday_list_name",
  "creation": "2013-01-10 16:34:14",
  "description": "The holidays and weekly offs of a company or employee.",
  "doctype": "DocType",
@@ -11,6 +10,7 @@
  "engine": "InnoDB",
  "field_order": [
   "holiday_list_name",
+  "company",
   "from_date",
   "to_date",
   "column_break_4",
@@ -37,8 +37,16 @@
    "label": "Holiday List Name",
    "oldfieldname": "holiday_list_name",
    "oldfieldtype": "Data",
-   "reqd": 1,
-   "unique": 1
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
   },
   {
    "fieldname": "from_date",

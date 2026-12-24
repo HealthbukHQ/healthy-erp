@@ -15,6 +15,7 @@ from erpnext.healthbuk_doctype_registry import (
 	FACILITY_CONTACT_DOCTYPES,
 	FACILITY_DIRECT_DOCTYPES,
 	FACILITY_LINK_DOCTYPES,
+	FACILITY_OPTIONAL_DOCTYPES,
 	FACILITY_REFERENCE_DOCTYPES,
 	FACILITY_RESTRICTED_DOCTYPES,
 	FACILITY_SYSTEM_DOCTYPES,
@@ -69,6 +70,7 @@ class TestHealthBukDoctypeClassification(IntegrationTestCase):
 			"system": FACILITY_SYSTEM_DOCTYPES,
 			"link": FACILITY_LINK_DOCTYPES,
 			"reference": FACILITY_REFERENCE_DOCTYPES,
+			"optional": FACILITY_OPTIONAL_DOCTYPES,
 			"shared": SHARED_PLATFORM_DOCTYPES,
 		}
 		for (name_a, set_a), (name_b, set_b) in itertools.combinations(sets.items(), 2):
@@ -585,6 +587,206 @@ class TestHealthBukTenancy(IntegrationTestCase):
 				[],
 			)
 			self.assertEqual(frappe.get_list("Notification Log", limit_page_length=1), [])
+
+	def test_organization_setup_is_facility_owned_and_editable(self):
+		arena_admin = self._make_user(
+			"_hb_org_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		other_branch = frappe.get_doc(
+			{"doctype": "Branch", "branch": "_Test Other Branch", "company": PLATFORM}
+		).insert(ignore_permissions=True)
+
+		with self.set_user(arena_admin):
+			branch = frappe.get_doc(
+				{"doctype": "Branch", "branch": "_Test Arena Branch"}
+			).insert()
+			self.assertEqual(branch.company, ARENA)
+			designation = frappe.get_doc(
+				{"doctype": "Designation", "designation_name": "_Test Arena Nurse"}
+			).insert()
+			self.assertEqual(designation.company, ARENA)
+			holiday_list = frappe.get_doc(
+				{
+					"doctype": "Holiday List",
+					"holiday_list_name": "_Test Arena Holidays",
+					"from_date": "2026-01-01",
+					"to_date": "2026-12-31",
+				}
+			).insert()
+			self.assertEqual(holiday_list.company, ARENA)
+			self.assertEqual(
+				frappe.get_list("Branch", pluck="name", limit_page_length=0),
+				[branch.name],
+			)
+			self.assertFalse(frappe.has_permission("Branch", "read", doc=other_branch))
+			with self.assertRaises(frappe.PermissionError):
+				frappe.get_doc("Branch", other_branch.name).save()
+			# Designations were seeded for existing facilities.
+			self.assertTrue(
+				frappe.db.exists("Designation", {"company": ARENA, "designation_name": "Accountant"})
+			)
+
+	def test_facility_templates_can_be_owned_with_platform_defaults_readonly(self):
+		arena_admin = self._make_user(
+			"_hb_template_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		shared = frappe.get_doc(
+			{"doctype": "Print Heading", "print_heading": "_Test Platform Print Heading"}
+		).insert(ignore_permissions=True)
+		self.assertEqual(shared.company, PLATFORM)
+
+		with self.set_user(arena_admin):
+			own = frappe.get_doc(
+				{"doctype": "Print Heading", "print_heading": "_Test Arena Print Heading"}
+			).insert()
+			self.assertEqual(own.company, ARENA)
+			self.assertTrue(frappe.has_permission("Print Heading", "write", doc=own))
+			self.assertFalse(frappe.has_permission("Print Heading", "write", doc=shared))
+			with self.assertRaises(frappe.PermissionError):
+				shared.save()
+
+	def test_platform_only_records_are_hidden_and_denied(self):
+		arena_admin = self._make_user(
+			"_hb_system_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		with self.set_user(arena_admin):
+			self.assertEqual(get_permission_query_conditions(arena_admin, "Activity Log"), "1=0")
+			with self.assertRaises(frappe.PermissionError):
+				frappe.get_list("Activity Log", limit_page_length=1)
+			self.assertFalse(
+				frappe.has_permission("Activity Log", "read", doc=frappe.new_doc("Activity Log"))
+			)
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("read", "Activity Log")
+
+	def test_facility_admin_menu_policy_and_facility_user_landing(self):
+		arena_admin = self._make_user(
+			"_hb_menu_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		facility_user = self._make_user(
+			"_hb_menu_user@example.com",
+			[FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+
+		setup_items = [
+			{"label": label, "type": "Link", "link_type": "DocType", "link_to": label}
+			for label in (
+				"Company",
+				"Branch",
+				"Department",
+				"Designation",
+				"Holiday List",
+				"Authorization Rule",
+				"Email Digest",
+				"Email Template",
+				"Letter Head",
+				"Print Format",
+				"Print Heading",
+				"Transaction Deletion Record",
+				"Role",
+				"Email Account",
+				"System Settings",
+				"Global Defaults",
+				"Data Import",
+				"Call Log",
+			)
+		]
+		new_boot = lambda: {
+			"module_sidebars": {
+				"Setup": {"name": "Setup", "module": "Setup", "items": list(setup_items)},
+				"Users": {
+					"name": "Users",
+					"module": "Users",
+					"items": [
+						{"label": "User", "link_type": "DocType", "link_to": "User"},
+						{"label": "Role", "link_type": "DocType", "link_to": "Role"},
+						{"label": "User Permission", "link_type": "DocType", "link_to": "User Permission"},
+					],
+				},
+				"Printing": {
+					"name": "Printing",
+					"module": "Printing",
+					"items": [
+						{"label": "Print Format", "link_type": "DocType", "link_to": "Print Format"},
+						{"label": "Print Settings", "link_type": "DocType", "link_to": "Print Settings"},
+					],
+				},
+				"System": {
+					"name": "System",
+					"module": "System",
+					"items": [
+						{"label": "System Settings", "link_type": "DocType", "link_to": "System Settings"}
+					],
+				},
+				"Accounts": {
+					"name": "Accounts",
+					"module": "Accounts",
+					"items": [
+						{"label": "Account", "link_type": "DocType", "link_to": "Account"}
+					],
+				},
+			},
+			"home_shell": "Setup",
+		}
+
+		with self.set_user(arena_admin):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertIn("Setup", bootinfo["module_sidebars"])
+			setup_targets = {
+				item.get("link_to")
+				for item in bootinfo["module_sidebars"]["Setup"]["items"]
+			}
+			self.assertTrue(
+				{
+					"Company",
+					"Branch",
+					"Department",
+					"Designation",
+					"Holiday List",
+					"Authorization Rule",
+					"Email Digest",
+					"Email Template",
+					"Letter Head",
+					"Print Format",
+					"Print Heading",
+					"Transaction Deletion Record",
+				}.issubset(setup_targets)
+			)
+			self.assertFalse(
+				{
+					"Role",
+					"Email Account",
+					"System Settings",
+					"Global Defaults",
+					"Data Import",
+					"Call Log",
+				}.intersection(setup_targets)
+			)
+			self.assertEqual(
+				{item.get("link_to") for item in bootinfo["module_sidebars"]["Users"]["items"]},
+				{"User", "User Permission"},
+			)
+			self.assertEqual(
+				{item.get("link_to") for item in bootinfo["module_sidebars"]["Printing"]["items"]},
+				{"Print Format"},
+			)
+			self.assertNotIn("System", bootinfo["module_sidebars"])
+
+		with self.set_user(facility_user):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertEqual(set(bootinfo["module_sidebars"]), {"Accounts"})
+			self.assertEqual(bootinfo["home_shell"], "Accounts")
 
 	def test_bootinfo_filters_hidden_companies_and_disabled_modules(self):
 		arena_admin = self._make_user(

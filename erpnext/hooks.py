@@ -361,6 +361,7 @@ doc_events = {
 		"after_rename": "erpnext.regional.rename_vat_settings",
 		"on_update": [
 			"erpnext.healthbuk_tenancy.clear_company_caches",
+			"erpnext.healthbuk_tenancy.seed_facility_designations",
 			"erpnext.healthbuk_tenancy.assign_facility_admin",
 		],
 	},

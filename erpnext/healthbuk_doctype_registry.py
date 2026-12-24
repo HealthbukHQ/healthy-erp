@@ -11,6 +11,9 @@ when adding DocTypes; `test_healthbuk_doctype_classification` enforces coverage.
 # Doctypes with a direct `company` link to Company.
 FACILITY_DIRECT_DOCTYPES = {
 	'Account',
+	'Branch',
+	'Designation',
+	'Holiday List',
 	'Account Closing Balance',
 	'Accounting Dimension Filter',
 	'Accounting Period',
@@ -206,6 +209,35 @@ FACILITY_REFERENCE_DOCTYPES = {
 }
 
 # Platform-managed or user-level DocTypes without tenant filtering.
+# Templates/config owned optionally by a facility. Blank company = platform default.
+FACILITY_OPTIONAL_DOCTYPES = {
+	'Email Template',
+	'Letter Head',
+	'Print Format',
+	'Print Heading',
+}
+
+# Platform/system-only records. Non-platform users are denied read and write.
+PLATFORM_ONLY_DOCTYPES = {
+	'Access Log',
+	'Activity Log',
+	'API Request Log',
+	'Background Task',
+	'Bulk Transaction Log',
+	'Bulk Transaction Log Detail',
+	'Console Log',
+	'Data Import',
+	'Error Log',
+	'Patch Log',
+	'Rename Tool',
+	'RQ Job',
+	'RQ Worker',
+	'Scheduled Job Log',
+	'Scheduled Job Type',
+	'System Health Report',
+	'View Log',
+}
+
 SHARED_PLATFORM_DOCTYPES = {
 	'About Us Settings',
 	'Access Log',
@@ -239,7 +271,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Bisect Accounting Statements',
 	'Bisect Nodes',
 	'BOM Update Tool',
-	'Branch',
 	'Brand',
 	'Bulk Transaction Log',
 	'Bulk Transaction Log Detail',
@@ -283,7 +314,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Data Import Log',
 	'Deleted Document',
 	'Delivery Settings',
-	'Designation',
 	'Desktop Icon',
 	'Desktop Layout',
 	'Desktop Settings',
@@ -309,7 +339,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Email Group',
 	'Email Group Member',
 	'Email Rule',
-	'Email Template',
 	'Email Unsubscribe',
 	'Employee Group',
 	'Error Log',
@@ -341,7 +370,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Google Settings',
 	'Help Article',
 	'Help Category',
-	'Holiday List',
 	'Incoming Call Settings',
 	'Incoterm',
 	'Industry Type',
@@ -358,7 +386,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'LDAP Settings',
 	'Ledger Health',
 	'Ledger Health Monitor',
-	'Letter Head',
 	'List Filter',
 	'List View Settings',
 	'Location',
@@ -412,10 +439,8 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Plaid Settings',
 	'POS Settings',
 	'Prepared Report',
-	'Print Format',
 	'Print Format Field Template',
 	'Print Format Snippet',
-	'Print Heading',
 	'Print Settings',
 	'Print Style',
 	'Project Template',

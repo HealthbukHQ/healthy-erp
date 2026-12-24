@@ -10,8 +10,10 @@ from erpnext.healthbuk_doctype_registry import (
 	FACILITY_CONTACT_DOCTYPES,
 	FACILITY_DIRECT_DOCTYPES,
 	FACILITY_LINK_DOCTYPES,
+	FACILITY_OPTIONAL_DOCTYPES,
 	FACILITY_REFERENCE_DOCTYPES,
 	FACILITY_RESTRICTED_DOCTYPES,
+	PLATFORM_ONLY_DOCTYPES,
 	SHARED_PLATFORM_DOCTYPES,
 )
 from erpnext.healthbuk_modules import (
@@ -192,8 +194,17 @@ def _desired_custom_permissions() -> dict[tuple[str, str], dict]:
 	}
 	desired[("User Permission", FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
 
-	# Shared platform setup stays read-only for facility roles.
+	# Optional-company templates: facilities can manage their own copies;
+	# platform defaults (blank company) remain read-only through tenancy checks.
+	for doctype in sorted(FACILITY_OPTIONAL_DOCTYPES):
+		desired[(doctype, FACILITY_ADMIN_ROLE)] = FACILITY_ADMIN_FULL_FLAGS
+		desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
+
+	# Shared platform setup stays read-only for facility roles, except
+	# platform-only system/log tools which are superadmin-only.
 	for doctype in sorted(SHARED_PLATFORM_DOCTYPES):
+		if doctype in PLATFORM_ONLY_DOCTYPES:
+			continue
 		desired[(doctype, FACILITY_ADMIN_ROLE)] = FACILITY_READ_FLAGS
 		if doctype in FACILITY_USER_BASE_DOCTYPES:
 			desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
@@ -210,6 +221,15 @@ def ensure_custom_permissions():
 	from frappe.permissions import setup_custom_perms
 
 	desired = _desired_custom_permissions()
+	# Remove stale facility-role custom permissions for platform-only system tools.
+	if PLATFORM_ONLY_DOCTYPES:
+		frappe.db.delete(
+			"Custom DocPerm",
+			{
+				"parent": ("in", sorted(PLATFORM_ONLY_DOCTYPES)),
+				"role": ("in", [FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE]),
+			},
+		)
 	existing_parents = set(
 		frappe.get_all(
 			"Custom DocPerm",
@@ -359,9 +379,42 @@ def add_role(user: str, role: str):
 	doc.save(ignore_permissions=True)
 
 
+
+OPTIONAL_TEMPLATE_COMPANY_FIELDS = {
+	"Letter Head": "letter_head_name",
+	"Print Format": "doc_type",
+	"Print Heading": "print_heading",
+	"Email Template": "subject",
+}
+
+
+def ensure_optional_template_fields():
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	fields = {}
+	for doctype, insert_after in OPTIONAL_TEMPLATE_COMPANY_FIELDS.items():
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		if frappe.get_meta(doctype).get_field("company"):
+			continue
+		fields[doctype] = [
+			{
+				"fieldname": "company",
+				"fieldtype": "Link",
+				"label": "Company",
+				"options": "Company",
+				"insert_after": insert_after,
+				"in_standard_filter": 1,
+			}
+		]
+	if fields:
+		create_custom_fields(fields, ignore_validate=True)
+
+
 def ensure_healthbuk_setup():
 	ensure_roles()
 	cleanup_orphan_permissions()
+	ensure_optional_template_fields()
 	ensure_company_modules()
 	ensure_custom_permissions()
 	ensure_superadmin()
@@ -372,6 +425,7 @@ def ensure_healthbuk_setup():
 def after_migrate():
 	ensure_roles()
 	cleanup_orphan_permissions()
+	ensure_optional_template_fields()
 	ensure_company_modules()
 	ensure_custom_permissions()
 	ensure_superadmin()

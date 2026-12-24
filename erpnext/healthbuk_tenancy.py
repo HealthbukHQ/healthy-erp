@@ -31,9 +31,11 @@ from erpnext.healthbuk_doctype_registry import (
 	FACILITY_CONTACT_DOCTYPES,
 	FACILITY_DIRECT_DOCTYPES,
 	FACILITY_LINK_DOCTYPES,
+	FACILITY_OPTIONAL_DOCTYPES,
 	FACILITY_REFERENCE_DOCTYPES,
 	FACILITY_RESTRICTED_DOCTYPES,
 	FACILITY_SYSTEM_DOCTYPES,
+	PLATFORM_ONLY_DOCTYPES,
 	SHARED_PLATFORM_DOCTYPES,
 )
 from erpnext.healthbuk_modules import (
@@ -372,6 +374,8 @@ def classify_doctype(doctype: str) -> str | None:
 	if frappe.db.exists("DocType", doctype):
 		if frappe.get_meta(doctype).istable:
 			return "child"
+	if doctype in PLATFORM_ONLY_DOCTYPES:
+		return "platform"
 	if doctype in FACILITY_DIRECT_DOCTYPES:
 		return "company"
 	if doctype in FACILITY_RESTRICTED_DOCTYPES:
@@ -384,6 +388,8 @@ def classify_doctype(doctype: str) -> str | None:
 		return "link"
 	if doctype in FACILITY_REFERENCE_DOCTYPES:
 		return "reference"
+	if doctype in FACILITY_OPTIONAL_DOCTYPES:
+		return "template"
 	if doctype in SHARED_PLATFORM_DOCTYPES:
 		return "shared"
 	return None
@@ -404,6 +410,17 @@ def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 
 	category = classify_doctype(doctype)
 	if category is None:
 		return False
+	if category == "platform":
+		return False
+	if category == "template":
+		if not _supported_companies(doctype, allowed):
+			return False
+		try:
+			doc = frappe.get_doc(doctype, name)
+		except Exception:
+			return False
+		company = doc.get("company")
+		return not company or company in allowed or company in _platform_facilities()
 	if category == "shared":
 		return bool(_supported_companies(doctype, allowed))
 	if category != "system" and not _supported_companies(doctype, allowed):
@@ -833,6 +850,8 @@ def get_permission_query_conditions(user=None, doctype=None):
 		return "1=0"
 	if category == "child":
 		return None
+	if category == "platform":
+		return "1=0"
 
 	allowed = get_allowed_companies(user) or set()
 	active_allowed = _supported_companies(doctype, allowed)
@@ -858,6 +877,15 @@ def get_permission_query_conditions(user=None, doctype=None):
 
 	if not active_allowed:
 		return "1=0"
+
+	if category == "template":
+		platform_cond = ""
+		if platform_facilities := _platform_facilities():
+			platform_cond = f" or {table}.`company` in ({_sql_in(platform_facilities)})"
+		return (
+			f"(ifnull({table}.`company`, '') = '' or "
+			f"{table}.`company` in ({_sql_in(active_allowed)}){platform_cond})"
+		)
 
 	if doctype == "Company":
 		return f"`tabCompany`.`name` in ({_sql_in(allowed)})"
@@ -917,6 +945,8 @@ def _has_document_permission(doc, ptype: str | None, user: str) -> bool:
 		return False
 	if category == "child":
 		return True
+	if category == "platform":
+		return False
 
 	allowed = get_allowed_companies(user) or set()
 	ptype = ptype or "read"
@@ -925,6 +955,19 @@ def _has_document_permission(doc, ptype: str | None, user: str) -> bool:
 	# no active facility membership, so they can see their own profile.
 	if doc.doctype == "User" and doc.name == user:
 		return True
+
+	if category == "template":
+		if not allowed or not _supported_companies(doc.doctype, allowed):
+			return False
+		company = doc.get("company")
+		platform_facilities = _platform_facilities()
+		if ptype in WRITE_PTYPES:
+			if not is_facility_admin(user):
+				return False
+			if doc.is_new():
+				return True
+			return bool(company) and company in allowed
+		return not company or company in allowed or company in platform_facilities
 
 	if not allowed:
 		if category == "shared" and ptype in READ_PTYPES:
@@ -1067,7 +1110,7 @@ def _validate_links(doc, allowed: set[str], depth: int = 0):
 		if target == "DocType":
 			continue
 		category = classify_doctype(target)
-		if category not in ("company", "restricted", "system", "contact", "link"):
+		if category not in ("company", "restricted", "system", "contact", "link", "template"):
 			continue
 		if target == "User" and value == frappe.session.user:
 			continue
@@ -1114,6 +1157,74 @@ def validate_facility_admin_fields(doc, method=None):
 			)
 		# Stash the plain password before Frappe stores it in __Auth and masks it.
 		doc.flags.healthbuk_facility_admin_password = password
+
+
+def copy_platform_designations(company: str):
+	"""Seed a facility with copies of the platform's default Designations."""
+	if not company or frappe.db.exists("Designation", {"company": company}):
+		return
+	platform = frappe.db.get_value("Company", {"is_platform_facility": 1}, "name")
+	if not platform or platform == company:
+		return
+	abbr = frappe.db.get_value("Company", company, "abbr")
+	if not abbr:
+		return
+	rows = frappe.get_all(
+		"Designation",
+		filters={"company": platform},
+		fields=["designation_name", "description"],
+		ignore_permissions=True,
+	)
+	from frappe.utils import now
+
+	timestamp = now()
+	owner = frappe.session.user or "Administrator"
+	values = []
+	for idx, row in enumerate(rows, start=1):
+		name = f"{row.designation_name} - {abbr}"
+		if frappe.db.exists("Designation", name):
+			continue
+		values.append(
+			(
+				name,
+				timestamp,
+				timestamp,
+				owner,
+				owner,
+				0,
+				idx,
+				company,
+				row.designation_name,
+				row.description,
+			)
+		)
+	if values:
+		frappe.db.bulk_insert(
+			"Designation",
+			[
+				"name",
+				"creation",
+				"modified",
+				"modified_by",
+				"owner",
+				"docstatus",
+				"idx",
+				"company",
+				"designation_name",
+				"description",
+			],
+			values,
+			ignore_duplicates=True,
+		)
+		frappe.clear_cache(doctype="Designation")
+
+
+def seed_facility_designations(doc, method=None):
+	if doc.doctype != "Company" or doc.get("is_platform_facility"):
+		return
+	if not getattr(doc.flags, "in_insert", False):
+		return
+	copy_platform_designations(doc.name)
 
 
 def _ensure_facility_admin_roles(user: str):
@@ -1252,9 +1363,50 @@ def validate_document_policy(doc, method=None):
 		)
 	if category == "child":
 		return
+	if category == "platform":
+		frappe.throw(
+			_("This system record is managed by the HealthBuk superadmin."),
+			frappe.PermissionError,
+		)
 	allowed = get_allowed_companies(user) or set()
 	if not allowed:
 		frappe.throw(_("You do not have access to any facility."), frappe.PermissionError)
+
+	if category == "template":
+		if not _supported_companies(doc.doctype, allowed):
+			frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
+		if not is_facility_admin(user):
+			frappe.throw(
+				_("Only the HealthBuk superadmin or Facility Admin can manage templates."),
+				frappe.PermissionError,
+			)
+		if doc.is_new():
+			company = doc.get("company") or get_default_company_for_user(user)
+			if not company or company not in allowed:
+				frappe.throw(
+					_("Select one of your facility's records."), frappe.PermissionError
+				)
+			doc.set("company", company)
+		else:
+			previous = doc.get_doc_before_save()
+			if previous:
+				if (previous.get("company") or "") != (doc.get("company") or ""):
+					frappe.throw(
+						_("The facility of a template cannot be changed after creation."),
+						frappe.PermissionError,
+					)
+				if previous.get("company") not in allowed:
+					frappe.throw(
+						_("Platform templates are managed by the HealthBuk superadmin."),
+						frappe.PermissionError,
+					)
+			elif doc.get("company") not in allowed:
+				frappe.throw(
+					_("Platform templates are managed by the HealthBuk superadmin."),
+					frappe.PermissionError,
+				)
+		_validate_links(doc, allowed)
+		return
 
 	if category == "shared":
 		# Internal framework records (for example Notification Settings created by
@@ -1706,6 +1858,11 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 		if name_is_meta and ptype == "meta":
 			return
 		frappe.throw(_("Child tables are not accessible directly."), frappe.PermissionError)
+	if category == "platform":
+		frappe.throw(
+			_("This system record is managed by the HealthBuk superadmin."),
+			frappe.PermissionError,
+		)
 	allowed = get_allowed_companies(user) or set()
 	if not allowed:
 		frappe.throw(_("You do not have access to any facility."), frappe.PermissionError)
@@ -2080,34 +2237,32 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			user_blocks = defaults.get("block_modules")
 			# keep existing user blocks, module gating is done below
 
-	# Filter navigation shells by enabled facility modules.
-	def module_allowed(module):
-		if not module:
-			return True
-		if module in SELECTABLE_MODULE_SET:
-			return module in enabled_modules
-		return True
-
+	# Facility menu policy: non-platform users only see enabled business modules
+	# plus filtered Setup/Users/Printing menus for Facility Admin.
 	sidebars = bootinfo.get("module_sidebars")
 	if isinstance(sidebars, dict):
 		for shell in list(sidebars.keys()):
 			entry = sidebars.get(shell) or {}
-			if isinstance(entry, dict):
-				if not module_allowed(entry.get("module")):
+			if not isinstance(entry, dict):
+				sidebars.pop(shell, None)
+				continue
+			if not _sidebar_shell_allowed(user, shell, entry, enabled_modules):
+				sidebars.pop(shell, None)
+				continue
+			items = entry.get("items")
+			if isinstance(items, list):
+				filtered_items = [
+					item
+					for item in items
+					if _sidebar_item_allowed(
+						user, shell, item, enabled_modules, allowed
+					)
+				]
+				filtered_items = _prune_sidebar_sections(filtered_items)
+				if not filtered_items:
 					sidebars.pop(shell, None)
 					continue
-				# Filter entries whose destination is a DocType in a disabled module.
-				items = entry.get("items")
-				if isinstance(items, list):
-					filtered_items = [
-						item
-						for item in items
-						if _boot_item_allowed(item, enabled_modules, allowed)
-					]
-					if not filtered_items:
-						sidebars.pop(shell, None)
-						continue
-					entry["items"] = filtered_items
+				entry["items"] = filtered_items
 
 	entity_module = bootinfo.get("entity_module")
 	if isinstance(entity_module, dict):
@@ -2118,7 +2273,9 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			if shell and shell not in (sidebars or {}):
 				entity_module.pop(key, None)
 				continue
-			if frappe.db.exists("DocType", key) and not _supported_companies(key, allowed):
+			if frappe.db.exists("DocType", key) and not _menu_doctype_allowed(
+				key, user, enabled_modules, allowed, shell=None
+			):
 				entity_module.pop(key, None)
 
 	dock = bootinfo.get("dock")
@@ -2134,7 +2291,9 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 				link_type = entry.get("link_type")
 				if link_type == "Sidebar" and link_to and link_to not in (sidebars or {}):
 					continue
-				if link_type == "Workspace" and link_to and not _boot_workspace_allowed(link_to, enabled_modules):
+				if link_type == "Workspace" and link_to and not _boot_workspace_allowed(
+					link_to, enabled_modules, allowed=allowed, user=user
+				):
 					continue
 				new_entries.append(entry)
 			dock[app_name] = new_entries
@@ -2154,12 +2313,18 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 					link_type = entry.get("link_type")
 					if link_type == "Sidebar" and link_to and link_to not in (sidebars or {}):
 						continue
-					if link_type == "Workspace" and link_to and not _boot_workspace_allowed(link_to, enabled_modules):
+					if link_type == "Workspace" and link_to and not _boot_workspace_allowed(
+						link_to, enabled_modules, allowed=allowed, user=user
+					):
 						continue
 					new_entries.append(entry)
 				app["dock"] = new_entries
 			module_icons = app.get("module_icons")
 			if isinstance(module_icons, list):
+				hidden_slugs = {
+					m.lower().replace(" ", "-")
+					for m in (set(SELECTABLE_MODULES) - enabled_modules)
+				} | {"integrations", "system", "printing", "setup", "users"}
 				app["module_icons"] = [
 					icon
 					for icon in module_icons
@@ -2167,7 +2332,7 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 					or not icon.get("route")
 					or not icon.get("route").startswith("/desk/")
 					or icon.get("route", "").split("/desk/")[-1].split("/")[0].lower()
-					not in {m.lower().replace(" ", "-") for m in disabled_selectable}
+					not in hidden_slugs
 				]
 
 	# Workspaces, reports, pages and dashboards.
@@ -2176,15 +2341,38 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 		for key in ("pages", "private_pages"):
 			pages = workspaces.get(key)
 			if isinstance(pages, list):
-				workspaces[key] = [
-					page
-					for page in pages
-					if not isinstance(page, dict)
-					or (
-						module_allowed(page.get("module"))
-						and _boot_item_allowed(page, enabled_modules, allowed)
-					)
-				]
+				filtered_pages = []
+				for page in pages:
+					if not isinstance(page, dict) or not _workspace_page_allowed(
+						user, page, enabled_modules, allowed
+					):
+						continue
+					content = page.get("content")
+					if content:
+						is_string = isinstance(content, str)
+						try:
+							blocks = json.loads(content) if is_string else content
+							if isinstance(blocks, list):
+								blocks = _filter_workspace_blocks(
+									blocks, user, enabled_modules, allowed
+								)
+								page["content"] = (
+									json.dumps(blocks) if is_string else blocks
+								)
+						except Exception:
+							pass
+					filtered_pages.append(page)
+				workspaces[key] = filtered_pages
+		if isinstance(user_info, dict) and not is_facility_admin(user):
+			business_workspaces = [
+				page.get("name")
+				for page in workspaces.get("pages") or []
+				if isinstance(page, dict)
+				and page.get("module") in SELECTABLE_MODULE_SET
+				and page.get("module") != "Integrations"
+			]
+			if business_workspaces:
+				user_info["default_workspace"] = {"name": business_workspaces[0]}
 
 	allowed_reports = bootinfo.get("allowed_reports")
 	if isinstance(allowed_reports, dict) and allowed_reports:
@@ -2200,24 +2388,23 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			row = report_meta.get(name)
 			if not row:
 				continue
-			if not module_allowed(row.module):
+			if row.module in SELECTABLE_MODULE_SET:
+				if row.module not in enabled_modules or row.module == "Integrations":
+					allowed_reports.pop(name, None)
+					continue
+			elif row.module:
 				allowed_reports.pop(name, None)
 				continue
-			if row.ref_doctype and not _supported_companies(row.ref_doctype, allowed):
+			if row.ref_doctype and (
+				classify_doctype(row.ref_doctype) == "platform"
+				or not _supported_companies(row.ref_doctype, allowed)
+			):
 				allowed_reports.pop(name, None)
 
 	pages = bootinfo.get("page_info")
 	if isinstance(pages, dict) and pages:
-		page_names = list(pages.keys())
-		rows = frappe.get_all(
-			"Page",
-			filters={"name": ("in", page_names)},
-			fields=["name", "module"],
-			ignore_permissions=True,
-		)
-		allowed_pages = {row.name for row in rows if module_allowed(row.module)}
 		for name in list(pages.keys()):
-			if name not in allowed_pages:
+			if name in PLATFORM_ONLY_PAGES:
 				pages.pop(name, None)
 
 	dashboards = bootinfo.get("dashboards")
@@ -2225,19 +2412,37 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 		bootinfo["dashboards"] = [
 			d
 			for d in dashboards
-			if not isinstance(d, dict) or module_allowed(d.get("module"))
+			if not isinstance(d, dict)
+			or (
+				d.get("module") in SELECTABLE_MODULE_SET
+				and d.get("module") in enabled_modules
+				and d.get("module") != "Integrations"
+			)
 		]
 
 	module_app = bootinfo.get("module_app")
 	if isinstance(module_app, dict):
 		for module in list(module_app.keys()):
-			if module in SELECTABLE_MODULE_SET and module not in enabled_modules:
+			if module in SELECTABLE_MODULE_SET and (
+				module not in enabled_modules or module == "Integrations"
+			):
 				module_app.pop(module, None)
 
-	# Keep landing shells pointing at an existing shell.
+	# Keep landing shells pointing at an existing shell. Facility Users land in
+	# their first enabled business module instead of Setup/Home.
 	home_shell = bootinfo.get("home_shell")
-	if home_shell and isinstance(sidebars, dict) and home_shell not in sidebars:
-		bootinfo["home_shell"] = next(iter(sidebars), "Setup")
+	if isinstance(sidebars, dict):
+		if not is_facility_admin(user):
+			business_shells = [
+				name
+				for name, shell_entry in sidebars.items()
+				if isinstance(shell_entry, dict)
+				and shell_entry.get("module") in SELECTABLE_MODULE_SET
+			]
+			if business_shells and home_shell not in business_shells:
+				bootinfo["home_shell"] = business_shells[0]
+		if home_shell and home_shell not in sidebars:
+			bootinfo["home_shell"] = next(iter(sidebars), "Home")
 	canonical = bootinfo.get("canonical_shell")
 	if isinstance(canonical, dict) and isinstance(sidebars, dict):
 		for kind, mapping in list(canonical.items()):
@@ -2255,39 +2460,298 @@ def get_doctype_module_safe(doctype: str) -> str | None:
 		return None
 
 
-def _boot_item_allowed(item, enabled_modules: set[str], allowed: set[str] | None = None) -> bool:
+PLATFORM_ONLY_PAGES = frozenset(
+	{
+		"backups",
+		"permission-manager",
+		"print-designer-migration",
+		"print-format-builder",
+		"setup-wizard",
+		"workflow-builder",
+		"workspace-restore",
+	}
+)
+
+FACILITY_ADMIN_SIDEBAR_ALLOW = {
+	"Setup": frozenset(
+		{
+			"Company",
+			"User",
+			"User Permission",
+			"Branch",
+			"Department",
+			"Designation",
+			"Holiday List",
+			"Authorization Rule",
+			"Email Digest",
+			"Email Template",
+			"Letter Head",
+			"Print Format",
+			"Print Heading",
+			"Transaction Deletion Record",
+			"Call Log",
+		}
+	),
+	"Users": frozenset({"User", "User Permission"}),
+	"Printing": frozenset({"Print Format", "Print Heading", "Letter Head"}),
+}
+FACILITY_ADMIN_ALLOWED_SHELLS = frozenset(FACILITY_ADMIN_SIDEBAR_ALLOW)
+
+
+def _is_section_break(item) -> bool:
+	return isinstance(item, dict) and (
+		item.get("type") == "Section Break"
+		or item.get("link_type") == "Section Break"
+	)
+
+
+def _prune_sidebar_sections(items):
+	result = []
+	pending_section = None
+	for item in items or []:
+		if _is_section_break(item):
+			pending_section = item
+			continue
+		if pending_section is not None:
+			result.append(pending_section)
+			pending_section = None
+		result.append(item)
+	return result
+
+
+def _sidebar_shell_allowed(user, shell: str, entry: dict, enabled_modules: set[str]) -> bool:
+	module = entry.get("module")
+	if not module:
+		try:
+			module = frappe.db.get_value("Sidebar", shell, "module")
+		except Exception:
+			module = None
+	if module in SELECTABLE_MODULE_SET:
+		if module == "Integrations":
+			return False
+		return module in enabled_modules
+	if shell in FACILITY_ADMIN_ALLOWED_SHELLS:
+		return is_facility_admin(user)
+	return False
+
+
+def _sidebar_item_allowed(
+	user, shell: str, item, enabled_modules: set[str], allowed: set[str]
+) -> bool:
 	if not isinstance(item, dict):
+		return True
+	if _is_section_break(item):
+		return True
+	link_to = item.get("link_to")
+	if shell in FACILITY_ADMIN_ALLOWED_SHELLS:
+		if not is_facility_admin(user):
+			return False
+		if not link_to or link_to not in FACILITY_ADMIN_SIDEBAR_ALLOW[shell]:
+			return False
+	return _boot_item_allowed(
+		item, enabled_modules, allowed, user=user, shell=shell
+	)
+
+
+def _menu_doctype_allowed(
+	doctype: str,
+	user,
+	enabled_modules: set[str],
+	allowed: set[str],
+	shell: str | None = None,
+) -> bool:
+	if not doctype or not frappe.db.exists("DocType", doctype):
+		return False
+	category = classify_doctype(doctype)
+	if category in (None, "child", "platform"):
+		return False
+	if not _supported_companies(doctype, allowed):
+		return False
+	try:
+		if not frappe.has_permission(doctype, "read", user=user):
+			return False
+	except Exception:
+		return False
+	return True
+
+
+def _boot_item_allowed(
+	item,
+	enabled_modules: set[str],
+	allowed: set[str] | None = None,
+	user=None,
+	shell: str | None = None,
+) -> bool:
+	if not isinstance(item, dict):
+		return True
+	if _is_section_break(item):
 		return True
 	link_type = item.get("link_type")
 	link_to = item.get("link_to")
 	if not link_to:
 		return True
 	if allowed is None:
-		allowed = get_allowed_companies() or set()
+		allowed = get_allowed_companies(user) or set()
+	if user is None:
+		user = frappe.session.user
 	if link_type == "DocType":
-		if frappe.db.exists("DocType", link_to):
-			return bool(_supported_companies(link_to, allowed))
-		module = get_doctype_module_safe(link_to)
-		return not (module in SELECTABLE_MODULE_SET and module not in enabled_modules)
+		return _menu_doctype_allowed(
+			link_to, user, enabled_modules, allowed, shell=shell
+		)
 	if link_type == "Report":
 		row = frappe.db.get_value(
 			"Report", link_to, ["module", "ref_doctype"], as_dict=True
 		)
 		if row:
-			if row.module in SELECTABLE_MODULE_SET and row.module not in enabled_modules:
+			if row.module in SELECTABLE_MODULE_SET:
+				if row.module not in enabled_modules or row.module == "Integrations":
+					return False
+			elif row.module:
 				return False
-			if row.ref_doctype and not _supported_companies(row.ref_doctype, allowed):
+			if row.ref_doctype and not _menu_doctype_allowed(
+				row.ref_doctype, user, enabled_modules, allowed
+			):
 				return False
-	elif link_type in ("Workspace", "Sidebar", "Link"):
-		pass
+		return True
+	if link_type == "Page":
+		return link_to not in PLATFORM_ONLY_PAGES
+	if link_type == "Workspace":
+		return _boot_workspace_allowed(
+			link_to, enabled_modules, allowed=allowed, user=user
+		)
 	return True
 
 
-def _boot_workspace_allowed(workspace_name: str, enabled_modules: set[str]) -> bool:
-	module = frappe.db.get_value("Workspace", workspace_name, "module")
-	if module in SELECTABLE_MODULE_SET and module not in enabled_modules:
+def _boot_workspace_allowed(
+	workspace_name: str,
+	enabled_modules: set[str],
+	allowed: set[str] | None = None,
+	user=None,
+) -> bool:
+	try:
+		module = frappe.db.get_value("Workspace", workspace_name, "module")
+	except Exception:
+		module = None
+	if module in SELECTABLE_MODULE_SET:
+		return module != "Integrations" and module in enabled_modules
+	return workspace_name == "Home"
+
+
+def _workspace_page_allowed(user, page: dict, enabled_modules: set[str], allowed: set[str]) -> bool:
+	module = page.get("module")
+	name = page.get("name")
+	if module in SELECTABLE_MODULE_SET:
+		return module != "Integrations" and module in enabled_modules and _boot_item_allowed(
+			page, enabled_modules, allowed, user=user
+		)
+	return name == "Home"
+
+
+def _workspace_module_enabled(module: str | None, enabled_modules: set[str]) -> bool:
+	if not module:
 		return False
-	return True
+	if module not in SELECTABLE_MODULE_SET:
+		return False
+	if module == "Integrations":
+		return False
+	return module in enabled_modules
+
+
+def _filter_workspace_blocks(blocks, user, enabled_modules: set[str], allowed: set[str]):
+	result = []
+	for block in blocks or []:
+		if not isinstance(block, dict):
+			continue
+		btype = block.get("type")
+		data = block.get("data") or {}
+		if btype == "onboarding":
+			continue
+		if btype == "number_card":
+			name = data.get("number_card_name")
+			row = (
+				frappe.db.get_value(
+					"Number Card", name, ["module", "document_type"], as_dict=True
+				)
+				if name
+				else None
+			)
+			if not row or not _workspace_module_enabled(row.module, enabled_modules):
+				continue
+			if row.document_type and not _menu_doctype_allowed(
+				row.document_type, user, enabled_modules, allowed
+			):
+				continue
+		elif btype == "chart":
+			name = data.get("chart_name")
+			row = (
+				frappe.db.get_value(
+					"Dashboard Chart", name, ["module", "document_type"], as_dict=True
+				)
+				if name
+				else None
+			)
+			if not row or not _workspace_module_enabled(row.module, enabled_modules):
+				continue
+			if row.document_type and not _menu_doctype_allowed(
+				row.document_type, user, enabled_modules, allowed
+			):
+				continue
+		elif btype == "shortcut":
+			name = data.get("shortcut_name")
+			row = (
+				frappe.db.get_value(
+					"Workspace Shortcut",
+					{"name": name},
+					["type", "link_to", "report_ref_doctype"],
+					as_dict=True,
+				)
+				if name
+				else None
+			)
+			if row is None and name:
+				row = frappe.db.get_value(
+					"Workspace Shortcut",
+					{"label": name},
+					["type", "link_to", "report_ref_doctype"],
+					as_dict=True,
+				)
+			if not row:
+				continue
+			if row.type == "DocType" and not _menu_doctype_allowed(
+				row.link_to, user, enabled_modules, allowed
+			):
+				continue
+			if row.type == "Report" and row.report_ref_doctype and not _menu_doctype_allowed(
+				row.report_ref_doctype, user, enabled_modules, allowed
+			):
+				continue
+			if row.type == "URL":
+				continue
+		elif btype == "quick_list":
+			name = data.get("quick_list_name")
+			row = (
+				frappe.db.get_value(
+					"Workspace Quick List",
+					{"name": name},
+					["document_type"],
+					as_dict=True,
+				)
+				if name
+				else None
+			)
+			if row is None and name:
+				row = frappe.db.get_value(
+					"Workspace Quick List",
+					{"label": name},
+					["document_type"],
+					as_dict=True,
+				)
+			if not row or not _menu_doctype_allowed(
+				row.document_type, user, enabled_modules, allowed
+			):
+				continue
+		result.append(block)
+	return result
 
 
 def extend_bootinfo(bootinfo=None, **kwargs):
