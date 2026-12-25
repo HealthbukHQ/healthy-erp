@@ -36,18 +36,25 @@ from erpnext.healthbuk_doctype_registry import (
 	FACILITY_RESTRICTED_DOCTYPES,
 	FACILITY_SYSTEM_DOCTYPES,
 	PLATFORM_ONLY_DOCTYPES,
+	PLATFORM_ONLY_SETUP_DOCTYPES,
 	SHARED_PLATFORM_DOCTYPES,
 	USER_OWNED_SHARED_DOCTYPES,
 )
 from erpnext.healthbuk_modules import (
+	DEFAULT_FACILITY_MODULES,
+	NON_SELECTABLE_BUSINESS_MODULES,
 	SELECTABLE_MODULE_SET,
 	SELECTABLE_MODULES,
-	DEFAULT_FACILITY_MODULES,
 	can_manage_facility_modules,
 	clear_module_cache,
 	facility_supports_doctype,
+	facility_supports_doctype_for_modules,
+	facility_supports_item,
+	facility_supports_module,
 	get_enabled_modules_for_companies,
 	get_facility_modules,
+	get_owning_modules,
+	get_required_module_roles,
 )
 
 SUPERADMIN_ROLE = "HealthBuk Superadmin"
@@ -289,6 +296,41 @@ def get_user_enabled_modules(user: str | None = None) -> set[str]:
 	for company in allowed:
 		modules.update(get_facility_modules(company))
 	return modules
+
+
+def _module_item_allowed(
+	item_type: str,
+	name: str,
+	enabled_modules: set[str],
+	module_hint: str | None = None,
+) -> bool:
+	owners = get_owning_modules(item_type, name)
+	if module_hint:
+		owners.add(module_hint)
+	if not owners:
+		return True
+	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
+		return bool(owners.intersection(enabled_modules))
+	if all(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
+	return True
+
+
+def _report_allowed(
+	name: str,
+	enabled_modules: set[str],
+	module_hint: str | None = None,
+) -> bool:
+	"""Menu/boot visibility for reports: selectable owner must be enabled."""
+	owners = get_owning_modules("report", name)
+	if module_hint:
+		owners.add(module_hint)
+	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
+		return bool(owners.intersection(enabled_modules))
+	if owners:
+		# Setup/global and removed-module reports stay hidden from module menus.
+		return False
+	return True
 
 
 def _supported_companies(doctype: str, companies: set[str]) -> set[str]:
@@ -716,13 +758,16 @@ def _link_value_accessible_sql(
 	if category == "shared":
 		if not _supported_companies(target, companies):
 			return "1=0"
+		enabled = get_enabled_modules_for_companies(companies)
+		if not facility_supports_doctype_for_modules(target, enabled):
+			return "1=0"
 		meta = frappe.get_meta(target)
 		if meta.get_field("module"):
-			enabled = get_enabled_modules_for_companies(companies)
 			table = _table(target)
+			blocked_modules = set(SELECTABLE_MODULE_SET) | set(NON_SELECTABLE_BUSINESS_MODULES)
 			return (
 				f"exists (select 1 from {table} `hb_ls_t` where `hb_ls_t`.`name` = {name_expr} "
-				f"and (ifnull(`hb_ls_t`.`module`, '') not in ({_sql_in(SELECTABLE_MODULE_SET)}) "
+				f"and (ifnull(`hb_ls_t`.`module`, '') not in ({_sql_in(blocked_modules)}) "
 				f"or `hb_ls_t`.`module` in ({_sql_in(enabled)})))"
 			)
 		return f"exists (select 1 from {_table(target)} `hb_ls_t` where `hb_ls_t`.`name` = {name_expr})"
@@ -852,19 +897,17 @@ def _contact_condition_sql(table: str, doctype: str, user: str, companies: set[s
 
 
 def _shared_module_condition_sql(doctype: str, enabled_modules: set[str]) -> str | None:
+	if not facility_supports_doctype_for_modules(doctype, enabled_modules):
+		return "1=0"
 	meta = frappe.get_meta(doctype)
-	if meta.module in SELECTABLE_MODULE_SET:
-		if meta.module not in enabled_modules:
-			return "1=0"
-		if not meta.get_field("module"):
-			return None
 	if not meta.get_field("module"):
 		return None
 	table = _table(doctype)
-	selectable = _sql_in(SELECTABLE_MODULE_SET)
+	blocked_modules = set(SELECTABLE_MODULE_SET) | set(NON_SELECTABLE_BUSINESS_MODULES)
+	blocked = _sql_in(blocked_modules)
 	enabled = _sql_in(enabled_modules)
 	return (
-		f"(ifnull({table}.`module`, '') not in ({selectable}) "
+		f"(ifnull({table}.`module`, '') not in ({blocked}) "
 		f"or {table}.`module` in ({enabled}))"
 	)
 
@@ -1014,9 +1057,9 @@ def _has_document_permission(doc, ptype: str | None, user: str) -> bool:
 
 	if not allowed:
 		if category == "shared" and ptype in READ_PTYPES:
-			if frappe.get_meta(doc.doctype).module in SELECTABLE_MODULE_SET:
+			if not facility_supports_doctype_for_modules(doc.doctype, set()):
 				return False
-			if doc.get("module") in SELECTABLE_MODULE_SET:
+			if not facility_supports_module(doc.get("module"), set()):
 				return False
 			return True
 		return False
@@ -1025,7 +1068,7 @@ def _has_document_permission(doc, ptype: str | None, user: str) -> bool:
 		if not _supported_companies(doc.doctype, allowed):
 			return False
 		module = doc.get("module")
-		if module in SELECTABLE_MODULE_SET and module not in get_user_enabled_modules(user):
+		if module and not facility_supports_module(module, get_user_enabled_modules(user)):
 			return False
 		if ptype in WRITE_PTYPES and doc.doctype not in FACILITY_MANAGEABLE_SHARED_DOCTYPES:
 			return False
@@ -1287,6 +1330,92 @@ def _ensure_facility_admin_roles(user: str):
 	doc.save(ignore_permissions=True)
 
 
+def _ensure_user_roles(user: str, roles: set[str]):
+	if not roles:
+		return
+	doc = frappe.get_doc("User", user)
+	existing_roles = {row.role for row in (doc.get("roles") or []) if row.get("role")}
+	added = []
+	for role in sorted(roles):
+		if role in existing_roles or not frappe.db.exists("Role", role):
+			continue
+		doc.append("roles", {"role": role})
+		added.append(role)
+	if not added:
+		return
+	doc.flags.ignore_permissions = True
+	doc.flags.ignore_validate = True
+	previous_skip = getattr(frappe.flags, "healthbuk_skip_policy", False)
+	frappe.flags.healthbuk_skip_policy = True
+	try:
+		doc.save(ignore_permissions=True)
+	finally:
+		frappe.flags.healthbuk_skip_policy = previous_skip
+	try:
+		frappe.cache.hdel("roles", user)
+		frappe.clear_cache(user=user)
+	except Exception:
+		pass
+
+
+def sync_user_facility_module_roles(user: str | None = None, method=None):
+	"""Give a facility user the standard ERPNext roles for enabled modules."""
+	if not user or user in ("Guest", "Administrator"):
+		return
+	roles = set(frappe.get_roles(user))
+	if is_platform_admin(user):
+		# Business DocTypes use standard DocPerm, so platform administrators
+		# need the full set of standard business roles to keep full access.
+		platform_roles = {
+			role for role in FACILITY_ROLE_CEILING if role not in FACILITY_ROLES
+		}
+		_ensure_user_roles(user, platform_roles)
+		return
+	is_admin = FACILITY_ADMIN_ROLE in roles
+	is_user = FACILITY_USER_ROLE in roles
+	if not (is_admin or is_user):
+		return
+	modules = get_user_enabled_modules(user)
+	required = get_required_module_roles(modules, is_admin, is_user)
+	_ensure_user_roles(user, required)
+
+
+def sync_user_module_roles_from_permission(doc, method=None):
+	if getattr(doc, "doctype", None) != "User Permission":
+		return
+	if not doc.get("user"):
+		return
+	sync_user_facility_module_roles(doc.get("user"))
+
+
+def sync_company_module_roles(doc, method=None):
+	if getattr(doc, "doctype", None) != "Company":
+		return
+	if not getattr(doc.flags, "healthbuk_modules_changed", False):
+		return
+	users = frappe.get_all(
+		"User Permission",
+		filters={"allow": "Company", "for_value": doc.name},
+		pluck="user",
+		distinct=True,
+		ignore_permissions=True,
+	)
+	for user in users:
+		sync_user_facility_module_roles(user)
+
+
+def sync_all_facility_module_roles():
+	users = frappe.get_all(
+		"User Permission",
+		filters={"allow": "Company"},
+		pluck="user",
+		distinct=True,
+		ignore_permissions=True,
+	)
+	for user in users:
+		sync_user_facility_module_roles(user)
+
+
 def assign_facility_admin(doc, method=None):
 	"""Create or promote a facility admin when a Facility is created/updated."""
 	if doc.doctype != "Company":
@@ -1376,6 +1505,7 @@ def assign_facility_admin(doc, method=None):
 	frappe.cache.hdel("user_permissions", user)
 	frappe.cache.hdel("bootinfo", user)
 	clear_module_cache()
+	sync_user_facility_module_roles(user)
 	if password:
 		from frappe.utils.password import remove_encrypted_password
 
@@ -1398,6 +1528,12 @@ def validate_document_policy(doc, method=None):
 		validate_facility_admin_fields(doc)
 	user = frappe.session.user
 	if is_platform_admin(user):
+		if doc.doctype in FACILITY_OPTIONAL_DOCTYPES and not doc.get("company"):
+			platform = frappe.db.get_value("Company", {"is_platform_facility": 1}, "name") or frappe.db.get_value(
+				"Company", {}, "name", order_by="creation asc"
+			)
+			if platform:
+				doc.set("company", platform)
 		return
 	category = classify_doctype(doc.doctype)
 	if category is None:
@@ -1738,24 +1874,24 @@ def after_insert_user_policy(doc, method=None):
 	if doc.doctype != "User":
 		return
 	companies = doc.flags.get("healthbuk_assign_companies") or []
-	if not companies:
-		return
-	from frappe.permissions import add_user_permission
+	if companies:
+		from frappe.permissions import add_user_permission
 
-	previous_skip = getattr(frappe.flags, "healthbuk_skip_policy", False)
-	frappe.flags.healthbuk_skip_policy = True
-	try:
-		for company in companies:
-			if not frappe.db.exists("Company", company):
-				continue
-			add_user_permission(
-				"Company",
-				company,
-				doc.name,
-				ignore_permissions=True,
-			)
-	finally:
-		frappe.flags.healthbuk_skip_policy = previous_skip
+		previous_skip = getattr(frappe.flags, "healthbuk_skip_policy", False)
+		frappe.flags.healthbuk_skip_policy = True
+		try:
+			for company in companies:
+				if not frappe.db.exists("Company", company):
+					continue
+				add_user_permission(
+					"Company",
+					company,
+					doc.name,
+					ignore_permissions=True,
+				)
+		finally:
+			frappe.flags.healthbuk_skip_policy = previous_skip
+	sync_user_facility_module_roles(doc.name)
 
 
 def validate_user_permission_policy(doc, method=None):
@@ -2056,7 +2192,10 @@ def _guard_report_request(ptype: str, method_path: str, user: str):
 	)
 	if not report:
 		return
-	if report.module in SELECTABLE_MODULE_SET and report.module not in get_user_enabled_modules(user):
+	enabled_modules = get_user_enabled_modules(user)
+	if not _module_item_allowed("report", report.name, enabled_modules, report.module):
+		frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
+	if not facility_supports_item("report", report.name, modules=enabled_modules):
 		frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
 	if report.ref_doctype:
 		_guard_doctype_request(ptype, report.ref_doctype)
@@ -2422,8 +2561,11 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			if isinstance(module_icons, list):
 				hidden_slugs = {
 					m.lower().replace(" ", "-")
-					for m in (set(SELECTABLE_MODULES) - enabled_modules)
-				} | {"integrations", "system", "printing", "setup", "users"}
+					for m in (
+						(set(SELECTABLE_MODULES) - enabled_modules)
+						| set(NON_SELECTABLE_BUSINESS_MODULES)
+					)
+				} | {"integrations", "system", "printing", "setup", "users", "crm"}
 				app["module_icons"] = [
 					icon
 					for icon in module_icons
@@ -2487,11 +2629,7 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			row = report_meta.get(name)
 			if not row:
 				continue
-			if row.module in SELECTABLE_MODULE_SET:
-				if row.module not in enabled_modules or row.module == "Integrations":
-					allowed_reports.pop(name, None)
-					continue
-			elif row.module:
+			if not _report_allowed(name, enabled_modules, row.module):
 				allowed_reports.pop(name, None)
 				continue
 			if row.ref_doctype and (
@@ -2512,19 +2650,22 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			d
 			for d in dashboards
 			if not isinstance(d, dict)
+			or not d.get("module")
 			or (
-				d.get("module") in SELECTABLE_MODULE_SET
+				_module_item_allowed(
+					"dashboard", d.get("name"), enabled_modules, d.get("module")
+				)
+				and d.get("module") in SELECTABLE_MODULE_SET
 				and d.get("module") in enabled_modules
-				and d.get("module") != "Integrations"
 			)
 		]
 
 	module_app = bootinfo.get("module_app")
 	if isinstance(module_app, dict):
 		for module in list(module_app.keys()):
-			if module in SELECTABLE_MODULE_SET and (
-				module not in enabled_modules or module == "Integrations"
-			):
+			if module in NON_SELECTABLE_BUSINESS_MODULES:
+				module_app.pop(module, None)
+			elif module in SELECTABLE_MODULE_SET and module not in enabled_modules:
 				module_app.pop(module, None)
 
 	# Keep landing shells pointing at an existing shell. Facility Users land in
@@ -2626,9 +2767,9 @@ def _sidebar_shell_allowed(user, shell: str, entry: dict, enabled_modules: set[s
 		except Exception:
 			module = None
 	if module in SELECTABLE_MODULE_SET:
-		if module == "Integrations":
-			return False
 		return module in enabled_modules
+	if module in NON_SELECTABLE_BUSINESS_MODULES:
+		return False
 	if shell in FACILITY_ADMIN_ALLOWED_SHELLS:
 		return is_facility_admin(user)
 	return False
@@ -2672,7 +2813,13 @@ def _menu_doctype_allowed(
 	category = classify_doctype(doctype)
 	if category in (None, "child", "platform"):
 		return False
-	if category in ("shared", "template") and not allow_optional:
+	# Platform-only Setup records stay out of facility menus (D5).
+	if doctype in PLATFORM_ONLY_SETUP_DOCTYPES:
+		return False
+	if category == "template" and not allow_optional:
+		return False
+	if category == "shared" and not allow_optional and shell in FACILITY_ADMIN_ALLOWED_SHELLS:
+		# The explicit Setup/Users/Printing allow-list already filtered items.
 		return False
 	if not _supported_companies(doctype, allowed):
 		return False
@@ -2718,10 +2865,7 @@ def _boot_item_allowed(
 			"Report", link_to, ["module", "ref_doctype"], as_dict=True
 		)
 		if row:
-			if row.module in SELECTABLE_MODULE_SET:
-				if row.module not in enabled_modules or row.module == "Integrations":
-					return False
-			elif row.module:
+			if not _report_allowed(link_to, enabled_modules, row.module):
 				return False
 			if row.ref_doctype and not _menu_doctype_allowed(
 				row.ref_doctype, user, enabled_modules, allowed
@@ -2729,7 +2873,9 @@ def _boot_item_allowed(
 				return False
 		return True
 	if link_type == "Page":
-		return link_to not in PLATFORM_ONLY_PAGES
+		return link_to not in PLATFORM_ONLY_PAGES and _module_item_allowed(
+			"page", link_to, enabled_modules
+		)
 	if link_type == "Workspace":
 		return _boot_workspace_allowed(
 			link_to, enabled_modules, allowed=allowed, user=user
@@ -2747,27 +2893,33 @@ def _boot_workspace_allowed(
 		module = frappe.db.get_value("Workspace", workspace_name, "module")
 	except Exception:
 		module = None
-	if module in SELECTABLE_MODULE_SET:
-		return module != "Integrations" and module in enabled_modules
+	owners = get_owning_modules("workspace", workspace_name)
+	if module:
+		owners.add(module)
+	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
+		return bool(owners.intersection(enabled_modules))
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
 	return workspace_name == "Home"
 
 
 def _workspace_page_allowed(user, page: dict, enabled_modules: set[str], allowed: set[str]) -> bool:
 	module = page.get("module")
 	name = page.get("name")
-	if module in SELECTABLE_MODULE_SET:
-		return module != "Integrations" and module in enabled_modules and _boot_item_allowed(
+	owners = get_owning_modules("workspace", name)
+	if module:
+		owners.add(module)
+	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
+		return bool(owners.intersection(enabled_modules)) and _boot_item_allowed(
 			page, enabled_modules, allowed, user=user
 		)
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
 	return name == "Home"
 
 
 def _workspace_module_enabled(module: str | None, enabled_modules: set[str]) -> bool:
-	if not module:
-		return False
-	if module not in SELECTABLE_MODULE_SET:
-		return False
-	if module == "Integrations":
+	if not module or module not in SELECTABLE_MODULE_SET:
 		return False
 	return module in enabled_modules
 
@@ -2834,6 +2986,10 @@ def _filter_workspace_blocks(blocks, user, enabled_modules: set[str], allowed: s
 				continue
 			if row.type == "DocType" and not _menu_doctype_allowed(
 				row.link_to, user, enabled_modules, allowed
+			):
+				continue
+			if row.type == "Report" and not _report_allowed(
+				row.link_to, enabled_modules
 			):
 				continue
 			if row.type == "Report" and row.report_ref_doctype and not _menu_doctype_allowed(

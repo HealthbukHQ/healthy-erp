@@ -10,7 +10,7 @@ Use this decision tree for every new upstream DocType, field, menu item, report,
    → add to `PLATFORM_ONLY_DOCTYPES` if read/write must be denied; hide from menus. If a platform settings DocType is needed read-only by facility forms, keep it shared read-only and only hide it from menus.
 3. **Facility direct owned?**
    Has a `company` Link to Company and is business/operational data belonging to one facility.
-   → add to `FACILITY_DIRECT_DOCTYPES`; ensure `company` stamping/query/link validation; decide whether Facility Admin can manage it and update `_desired_custom_permissions`.
+   → add to `FACILITY_DIRECT_DOCTYPES`; ensure `company` stamping/query/link validation; decide whether Facility Admin can manage it. Business DocTypes get no Custom DocPerm rows (standard ERPNext DocPerm + module roles); only facility-owned/admin Setup records go in `FACILITY_ADMIN_SETUP_DOCTYPES` / `_desired_custom_permissions`.
    Special exceptions: per prior decisions `Authorization Rule`, `Email Digest`, `Transaction Deletion Record`, Organization setup (`Branch`, `Department`, `Designation`, `Holiday List`) are facility-admin managed; platform/system exceptions go to step 2.
 4. **Restricted master?**
    Shared master pattern like Item/Customer/Supplier/Price List with Company Restriction.
@@ -31,7 +31,7 @@ Use this decision tree for every new upstream DocType, field, menu item, report,
    → `FACILITY_REFERENCE_DOCTYPES`, update reference field pairs if new field names.
 10. **Shared read-only reference/setup?**
     Global references/settings not owned by a facility (Role, UOM, Country, Currency, Tax Category, Item Group, Customer Group, Supplier Group, Territory, Payment Terms, Mode of Payment, etc.).
-    → `SHARED_PLATFORM_DOCTYPES`; read-only for facilities, hidden from management menus.
+    → `SHARED_PLATFORM_DOCTYPES`; read-only for facilities. Platform-only Setup items go in `PLATFORM_ONLY_SETUP_DOCTYPES` (hidden from facility menus); facility-owned Setup items go in `FACILITY_OWNED_SETUP_DOCTYPES` + `FACILITY_DIRECT_DOCTYPES` and get a `company` field via `ensure_facility_owned_setup_fields()`.
 11. **Anything else**:
     fail closed. Do not leave unclassified; `test_every_installed_doctype_is_classified` must pass.
 
@@ -46,7 +46,7 @@ Use this decision tree for every new upstream DocType, field, menu item, report,
 Default for facility roles: **hidden until explicitly approved**.
 
 - Add facility-admin setup item only if it belongs to facility-owned management → update `FACILITY_ADMIN_SIDEBAR_ALLOW` and permissions/tests.
-- Add business module item → ensure module is in `SELECTABLE_MODULES` / `SUPPORT_DOCTYPES_BY_MODULE` if needed; generic menu filters handle read permission and enabled modules.
+- Add business module item → ensure module is one of the 8 in `SELECTABLE_MODULES` (and in `MODULE_STANDARD_ROLES`) / `SUPPORT_DOCTYPES_BY_MODULE` if needed; generic D1 filters handle read permission, shared ownership (`SHARED_ITEM_MODULES`) and enabled modules. The module gate was removed in `fix/healthbuk-module-access` in favour of full ERPNext behavior for enabled modules: do not reintroduce broad business module blocking or business Custom DocPerm overrides.
 - Add platform/system/global setup item → hide from facility roles; if platform-only, add to `PLATFORM_ONLY_DOCTYPES`/`PLATFORM_ONLY_PAGES`.
 - New Workspace page:
   - selectable business module: gated by enabled modules
@@ -77,12 +77,14 @@ Rules:
 ## Permissions matrix updates
 
 In `healthbuk_install._desired_custom_permissions`:
-- facility-owned direct/restricted/contact/link/reference → Facility Admin full flags
+- business direct/restricted/contact/link/reference DocTypes → no Custom DocPerm rows; standard ERPNext DocPerm + module roles (`MODULE_STANDARD_ROLES`)
+- facility-admin/facility-owned setup (organization setup + D5 facility-owned) → Facility Admin full; facility-owned also Facility User read
 - optional templates → Facility Admin full; Facility User read
 - shared platform setup → Facility Admin read (except platform-only); Facility User read only for base DocTypes
 - platform-only → no Facility Admin/User custom rows; cleanup stale rows
-- superadmin → full flags for every installed non-child DocType
+- superadmin → full flags only for non-business installed non-child DocTypes (platform admin still bypasses via tenancy hooks)
 - User role table permlevel 1 row for Facility Admin remains required for staff role assignment
+- `remove_business_custom_permissions()` in `ensure_custom_permissions()` and the migration patch delete old business overrides
 
 ## Tests to add or update
 

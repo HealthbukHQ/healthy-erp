@@ -7,12 +7,10 @@ import frappe
 
 from erpnext.healthbuk import is_cloud
 from erpnext.healthbuk_doctype_registry import (
-	FACILITY_CONTACT_DOCTYPES,
-	FACILITY_DIRECT_DOCTYPES,
-	FACILITY_LINK_DOCTYPES,
+	FACILITY_ADMIN_SETUP_DOCTYPES,
+	FACILITY_BUSINESS_DOCTYPES,
+	FACILITY_OWNED_SETUP_DOCTYPES,
 	FACILITY_OPTIONAL_DOCTYPES,
-	FACILITY_REFERENCE_DOCTYPES,
-	FACILITY_RESTRICTED_DOCTYPES,
 	PLATFORM_ONLY_DOCTYPES,
 	SHARED_PLATFORM_DOCTYPES,
 	USER_OWNED_SHARED_DOCTYPES,
@@ -142,26 +140,20 @@ def cleanup_orphan_permissions():
 
 
 def _desired_custom_permissions() -> dict[tuple[str, str], dict]:
-	facility_owned = (
-		set(FACILITY_DIRECT_DOCTYPES)
-		| set(FACILITY_RESTRICTED_DOCTYPES)
-		| set(FACILITY_CONTACT_DOCTYPES)
-		| set(FACILITY_LINK_DOCTYPES)
-		| set(FACILITY_REFERENCE_DOCTYPES)
-	)
-	read_only_refs = {"Email Queue", "Version"}
 	desired: dict[tuple[str, str], dict] = {}
 
-	for doctype in sorted(facility_owned):
+	# Business DocTypes (direct, restricted, contact, link, reference) use
+	# standard ERPNext permissions through the user's module roles.  Only
+	# non-business ownership/configuration rows stay in Custom DocPerm.
+	for doctype in sorted(FACILITY_ADMIN_SETUP_DOCTYPES):
 		desired[(doctype, FACILITY_ADMIN_ROLE)] = FACILITY_ADMIN_FULL_FLAGS
-		if doctype in read_only_refs:
-			desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
-		elif doctype in FACILITY_REFERENCE_DOCTYPES:
-			desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_USER_REFERENCE_FLAGS
-		elif doctype in FACILITY_USER_BASE_DOCTYPES:
-			desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
+	for doctype in sorted(FACILITY_OWNED_SETUP_DOCTYPES):
+		desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
 
 	for doctype in sorted(FACILITY_USER_BASE_DOCTYPES):
+		# Business DocTypes in this list are covered by standard ERPNext roles.
+		if doctype in FACILITY_BUSINESS_DOCTYPES:
+			continue
 		desired.setdefault((doctype, FACILITY_ADMIN_ROLE), FACILITY_READ_FLAGS)
 
 	# Company: facility admins may edit their facility but not create/delete it.
@@ -216,18 +208,32 @@ def _desired_custom_permissions() -> dict[tuple[str, str], dict]:
 		desired[(doctype, FACILITY_ADMIN_ROLE)] = FACILITY_ADMIN_FULL_FLAGS
 		desired[(doctype, FACILITY_USER_ROLE)] = FACILITY_USER_REFERENCE_FLAGS
 
-	# The platform superadmin keeps full access to every installed DocType.
+	# The platform superadmin keeps full access to non-business DocTypes.
+	# Business DocTypes keep standard DocPerm and platform-admin bypass in
+	# erpnext.healthbuk_tenancy.has_permission/get_permission_query_conditions.
 	for doctype in frappe.get_all(
 		"DocType", filters={"istable": 0}, pluck="name", ignore_permissions=True
 	):
+		if doctype in FACILITY_BUSINESS_DOCTYPES:
+			continue
 		desired[(doctype, SUPERADMIN_ROLE)] = FACILITY_ADMIN_FULL_FLAGS
 	return desired
+
+
+def remove_business_custom_permissions():
+	"""Delete Custom DocPerm rows so ERPNext standard DocPerm applies again."""
+	if not FACILITY_BUSINESS_DOCTYPES:
+		return
+	parents = sorted(FACILITY_BUSINESS_DOCTYPES)
+	frappe.db.delete("Custom DocPerm", {"parent": ("in", parents)})
 
 
 def ensure_custom_permissions():
 	from frappe.permissions import setup_custom_perms
 
 	desired = _desired_custom_permissions()
+	# Business DocTypes must use standard ERPNext permissions.
+	remove_business_custom_permissions()
 	# Remove stale facility-role custom permissions for platform-only system tools.
 	if PLATFORM_ONLY_DOCTYPES:
 		frappe.db.delete(
@@ -418,13 +424,48 @@ def ensure_optional_template_fields():
 		create_custom_fields(fields, ignore_validate=True)
 
 
+FACILITY_SETUP_COMPANY_FIELDS = {
+	"Fiscal Year": "year",
+	"Finance Book": "finance_book_name",
+	"Mode of Payment": "mode_of_payment",
+	"Payment Terms Template": "template_name",
+	"Cheque Print Template": "bank_name",
+}
+
+
+def ensure_facility_owned_setup_fields():
+	"""Give facility-owned Setup DocTypes a company link like optional templates."""
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	fields = {}
+	for doctype, insert_after in FACILITY_SETUP_COMPANY_FIELDS.items():
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		if frappe.get_meta(doctype).get_field("company"):
+			continue
+		fields[doctype] = [
+			{
+				"fieldname": "company",
+				"fieldtype": "Link",
+				"label": "Company",
+				"options": "Company",
+				"insert_after": insert_after,
+				"in_standard_filter": 1,
+			}
+		]
+	if fields:
+		create_custom_fields(fields, ignore_validate=True)
+
+
 def ensure_healthbuk_setup():
 	ensure_roles()
 	cleanup_orphan_permissions()
 	ensure_optional_template_fields()
+	ensure_facility_owned_setup_fields()
 	ensure_company_modules()
 	ensure_custom_permissions()
 	ensure_superadmin()
+	ensure_platform_admin_roles()
 	clear_module_cache()
 	try:
 		frappe.cache.delete_key("bootinfo")
@@ -433,13 +474,32 @@ def ensure_healthbuk_setup():
 	frappe.clear_cache()
 
 
+def ensure_platform_admin_roles():
+	from erpnext.healthbuk_tenancy import sync_user_facility_module_roles
+
+	users = set()
+	for role in (SUPERADMIN_ROLE, "System Manager"):
+		users.update(
+			frappe.get_all(
+				"Has Role",
+				filters={"role": role, "parenttype": "User"},
+				pluck="parent",
+				ignore_permissions=True,
+			)
+		)
+	for user in users:
+		sync_user_facility_module_roles(user)
+
+
 def after_migrate():
 	ensure_roles()
 	cleanup_orphan_permissions()
 	ensure_optional_template_fields()
+	ensure_facility_owned_setup_fields()
 	ensure_company_modules()
 	ensure_custom_permissions()
 	ensure_superadmin()
+	ensure_platform_admin_roles()
 	clear_module_cache()
 	try:
 		frappe.cache.delete_key("bootinfo")

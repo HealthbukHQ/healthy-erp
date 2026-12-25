@@ -67,7 +67,7 @@ Do not trust upstream code that uses raw `frappe.get_all`/`frappe.db.get_value` 
 ## 5. Roles and permissions
 
 Roles:
-- `HealthBuk Superadmin` — platform-wide; also granted System Manager in cloud; full DocPerm matrix across installed DocTypes
+- `HealthBuk Superadmin` — platform-wide; also granted System Manager in cloud; full access via tenancy platform-admin bypass/hooks for business DocTypes and Custom DocPerm matrix for non-business DocTypes; platform admins also receive the standard business roles so role-based list queries work without Custom DocPerm overrides
 - `Facility Admin` — facility-scoped admin; no System Manager/Administrator; manages own users and business setup
 - `Facility User` — base facility role with functional roles; no Setup/Users/System workspaces by default
 
@@ -77,7 +77,7 @@ Preserve:
 - facility admin creating a user only for own facility; new user gets `User Permission Company = own facility`
 - facility admin cannot edit another facility's users or platform admins
 - `HealthBuk Superadmin` and self-hosted `System Manager` platform behavior
-- `healthbuk_install._desired_custom_permissions()` matrix and stale permission cleanup
+- `healthbuk_install._desired_custom_permissions()` only emits Custom DocPerm rows for non-business ownership/setup records; business DocTypes use ERPNext standard DocPerm through the user's module roles (`MODULE_STANDARD_ROLES`, synced for enabled modules within `FACILITY_ROLE_CEILING`). `ensure_custom_permissions()` removes stale business overrides.
 - setup wizard cloud promotion to `HealthBuk Superadmin` + `System Manager`
 - Company creation can assign a facility admin with roles, company permission, default company, and optional password; password is consumed and not retained on Company
 - `scoped facility admins` cannot change platform flag, company name/abbr, group/parent, module list, or admin assignment fields
@@ -93,16 +93,21 @@ Preserve:
 
 ## 7. Facility modules
 
-Selectable modules:
-`Accounts`, `Assets`, `Buying`, `CRM`, `Integrations`, `Maintenance`, `Manufacturing`, `Projects`, `Quality Management`, `Selling`, `Stock`, `Subcontracting`, `Support`, `Telephony`.
+Selectable modules (the 8 module picker options):
+`Accounts`, `Buying`, `Selling`, `Stock`, `Manufacturing`, `Projects`, `Assets`, `Quality Management`.
+
+The former selectable modules (`CRM`, `Integrations`, `Maintenance`, `Subcontracting`, `Support`, `Telephony`, plus `EDI`) were removed from the picker and from `SELECTABLE_MODULES` in the `fix/healthbuk-module-access` change; their business DocTypes are blocked by `NON_SELECTABLE_BUSINESS_MODULES`. Do not bring them back during upstream sync.
 
 Preserve:
 - `Accounts` default for new facilities; removable by superadmin
 - module changes restricted to HealthBuk Superadmin (cloud) or self-hosted System Manager
-- disabled module blocks lists/forms/search/create/submit/reports/linking/API for that module
-- supporting masters stay accessible through `SUPPORT_DOCTYPES_BY_MODULE` when another enabled module needs them
-- `Integrations` is treated as platform setup for facility menu visibility unless explicitly redesigned
-- `Facility Module` child table and Company `enabled_modules`
+- D1 module rule in `healthbuk_modules.facility_supports_doctype` / `facility_supports_item`:
+  - disabled module blocks lists/forms/search/create/submit/reports/linking/API for module-owned items
+  - an item owned by more than one selectable module (for example the shared Selling + Accounts `point-of-sale` page in `SHARED_ITEM_MODULES`) is allowed when any owning module is enabled
+  - shared masters in `SUPPORT_DOCTYPES_BY_MODULE` (Customer, Supplier, Item, Price List, Warehouse, taxes, payment terms, ...) stay open even when their owning module is off, including when no module is enabled
+  - items with no selectable owner (Setup, System, platform pages) follow the Setup rules instead of the module rule
+  - module rule only adds a block; roles and facility scope still apply
+- `Facility Module` child table and Company `enabled_modules`; picker limited to the 8 modules in `company.js` and `facility_module.json`
 
 ## 8. Setup and menu architecture
 
@@ -129,6 +134,15 @@ Preserve the ownership policy:
 
 These use a `company` custom field created by `healthbuk_install.ensure_optional_template_fields()`. Blank/platform-facility records are shared read-only defaults; facility-owned records are editable only by that facility.
 
+### D5 Setup split (the only explicit gate)
+
+Platform-only Setup (superadmin only; read-only for facilities, hidden from facility menus):
+- `Currency`, `Currency Exchange`, `Currency Exchange Settings`, `Accounts Settings`, `Accounting Dimension`, `Account Category`, `Financial Report Template`, `Subscription Settings`, `Tax Category`, `Tax Withholding Group`
+
+Facility-owned Setup (each facility manages its own; Facility Admin writes, Facility User reads):
+- `Fiscal Year`, `Finance Book`, `Mode of Payment`, `Payment Terms Template`, `Cost Center`, `Dunning Type`, `Journal Entry Template`, `Lower Deduction Certificate`, `Cheque Print Template`
+- The five without a standard `company` link get one through `healthbuk_install.ensure_facility_owned_setup_fields()` (idempotent custom field, same pattern as optional template fields), so tenancy scopes them per facility.
+
 ### Platform-only / Superadmin only
 At minimum:
 - System workspace and system logs/jobs/settings
@@ -138,7 +152,7 @@ At minimum:
 - non-selectable global shells: System, Automation, Build, Data, Email, Flow, Geo, Studio, Website, Workflow, Integrations configuration, Printing configuration
 
 ### Shared read-only references
-Global references like Role, UOM, Country, Currency, Tax Category, Item Group, Customer Group, Supplier Group, Territory, Payment Terms, Mode of Payment, etc. remain readable for form dropdowns/link selection but are hidden from facility management menus.
+Global references like Role, UOM, Country, Currency, Item Group, Customer Group, Supplier Group, Territory, Payment Terms, etc. remain readable for form dropdowns/link selection. Platform-only Setup items above are hidden from facility menus; other shared setup links in a business workspace follow ERPNext workspace visibility and the user's role.
 
 ### Menu/boot filtering must preserve
 - Setup/Users/Printing shells for Facility Admin only, with explicit item allowlists:
@@ -200,8 +214,11 @@ Preserve on `Company`:
 `healthbuk_install.py` must keep:
 - `ensure_roles()`
 - `cleanup_orphan_permissions()` for discarded `Facility`/`HealthBuk *` DocTypes
-- `_desired_custom_permissions()` including facility-owned, optional templates, shared read-only, superadmin all; excluding platform-only from facility roles
-- `ensure_custom_permissions()` batch upsert and stale platform-only cleanup
+- `_desired_custom_permissions()` emits rows only for non-business records: Company/User/User Permission, facility-admin/setup records (D5 facility-owned + organization setup), optional templates, shared read-only setup, user-owned shared preferences, and superadmin for non-business DocTypes. Business DocTypes (`FACILITY_BUSINESS_DOCTYPES`: direct/restricted/contact/link/reference minus facility-admin setup) get no Custom DocPerm rows and use standard ERPNext DocPerm through module roles.
+- `ensure_custom_permissions()` batch upsert, business-override removal (`remove_business_custom_permissions()`), and stale platform-only cleanup
+- `ensure_facility_owned_setup_fields()` custom `company` field on Fiscal Year, Finance Book, Mode of Payment, Payment Terms Template, Cheque Print Template
+- patch `remove_facility_business_custom_permissions` removes old business Custom DocPerm overrides, adds the setup fields idempotently, and syncs standard module roles for existing facility users
+- module role sync (`MODULE_STANDARD_ROLES` + `sync_*_facility_module_roles`) grants standard ERPNext roles for enabled modules to Facility Admin/User within `FACILITY_ROLE_CEILING`; platform admins receive the role ceiling's standard business roles for list/query permission checks
 - `ensure_optional_template_fields()` custom fields on Letter Head/Print Format/Print Heading/Email Template
 - `ensure_company_modules()` with `healthbuk_skip_module_auth`
 - `ensure_superadmin()` cloud normalization

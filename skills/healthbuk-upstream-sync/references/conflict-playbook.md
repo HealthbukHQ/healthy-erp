@@ -88,6 +88,8 @@ Preserve:
 - `Department` root `All Departments` shared link compatibility
 - platform-only internal logs (e.g. `Activity Log` via `ignore_permissions=True`) allowed while external API reads/writes denied
 - `QUERY` treated as read in request guards
+- D1 module rule (8 selectable modules; shared items allowed when any owner enabled; support-list masters stay open) — module gate was intentionally relaxed in `fix/healthbuk-module-access`, do not restore old broad blocking
+- business DocTypes have no Custom DocPerm overrides; do not bring back facility Custom DocPerm rows for them
 
 ## Migrations / patches
 
