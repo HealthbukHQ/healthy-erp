@@ -2577,6 +2577,7 @@ FACILITY_ADMIN_SIDEBAR_ALLOW = {
 			"Company",
 			"User",
 			"User Permission",
+			"Facility API Credential",
 			"Branch",
 			"Department",
 			"Designation",

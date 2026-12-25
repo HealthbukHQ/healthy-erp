@@ -131,6 +131,7 @@ never_skip_patches = [
 
 boot_session = "erpnext.startup.boot.boot_session"
 before_request = "erpnext.healthbuk_tenancy.before_request"
+auth_hooks = ["erpnext.healthbuk_api_keys.authenticate"]
 notification_config = "erpnext.startup.notifications.get_notification_config"
 filters_config = "erpnext.startup.filters.get_filters_config"
 additional_print_settings = "erpnext.controllers.print_settings.get_print_settings"

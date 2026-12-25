@@ -194,6 +194,9 @@ def _desired_custom_permissions() -> dict[tuple[str, str], dict]:
 		"select": 1,
 	}
 	desired[("User Permission", FACILITY_USER_ROLE)] = FACILITY_READ_FLAGS
+	# API credentials are read-only for Facility Admins; keys are only generated
+	# or rotated through erpnext.healthbuk_api_keys.rotate_credential.
+	desired[("Facility API Credential", FACILITY_ADMIN_ROLE)] = {"read": 1}
 
 	# Optional-company templates: facilities can manage their own copies;
 	# platform defaults (blank company) remain read-only through tenancy checks.

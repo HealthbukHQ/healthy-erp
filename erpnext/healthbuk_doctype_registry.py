@@ -45,6 +45,7 @@ FACILITY_DIRECT_DOCTYPES = {
 	'Dunning',
 	'Dunning Type',
 	'Email Digest',
+	'Facility API Credential',
 	'Employee',
 	'Exchange Rate Revaluation',
 	'GL Entry',
