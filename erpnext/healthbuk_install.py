@@ -220,20 +220,10 @@ def _desired_custom_permissions() -> dict[tuple[str, str], dict]:
 	return desired
 
 
-def remove_business_custom_permissions():
-	"""Delete Custom DocPerm rows so ERPNext standard DocPerm applies again."""
-	if not FACILITY_BUSINESS_DOCTYPES:
-		return
-	parents = sorted(FACILITY_BUSINESS_DOCTYPES)
-	frappe.db.delete("Custom DocPerm", {"parent": ("in", parents)})
-
-
 def ensure_custom_permissions():
 	from frappe.permissions import setup_custom_perms
 
 	desired = _desired_custom_permissions()
-	# Business DocTypes must use standard ERPNext permissions.
-	remove_business_custom_permissions()
 	# Remove stale facility-role custom permissions for platform-only system tools.
 	if PLATFORM_ONLY_DOCTYPES:
 		frappe.db.delete(
@@ -425,9 +415,7 @@ def ensure_optional_template_fields():
 
 
 FACILITY_SETUP_COMPANY_FIELDS = {
-	"Fiscal Year": "year",
 	"Finance Book": "finance_book_name",
-	"Mode of Payment": "mode_of_payment",
 	"Payment Terms Template": "template_name",
 	"Cheque Print Template": "bank_name",
 }
@@ -500,6 +488,12 @@ def after_migrate():
 	ensure_custom_permissions()
 	ensure_superadmin()
 	ensure_platform_admin_roles()
+	try:
+		from erpnext.healthbuk_tenancy import sync_all_facility_module_roles
+
+		sync_all_facility_module_roles()
+	except Exception:
+		frappe.log_error(title="HealthBuk could not sync facility module roles")
 	clear_module_cache()
 	try:
 		frappe.cache.delete_key("bootinfo")

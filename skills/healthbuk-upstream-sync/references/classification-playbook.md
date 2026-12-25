@@ -46,7 +46,7 @@ Use this decision tree for every new upstream DocType, field, menu item, report,
 Default for facility roles: **hidden until explicitly approved**.
 
 - Add facility-admin setup item only if it belongs to facility-owned management → update `FACILITY_ADMIN_SIDEBAR_ALLOW` and permissions/tests.
-- Add business module item → ensure module is one of the 8 in `SELECTABLE_MODULES` (and in `MODULE_STANDARD_ROLES`) / `SUPPORT_DOCTYPES_BY_MODULE` if needed; generic D1 filters handle read permission, shared ownership (`SHARED_ITEM_MODULES`) and enabled modules. The module gate was removed in `fix/healthbuk-module-access` in favour of full ERPNext behavior for enabled modules: do not reintroduce broad business module blocking or business Custom DocPerm overrides.
+- Add business module item → ensure module is one of the 8 in `SELECTABLE_MODULES` (and in `MODULE_STANDARD_ROLES`) / `SUPPORT_DOCTYPES_BY_MODULE` if needed; generic D1 filters handle read permission, the verified shared ownership map (`SHARED_ITEM_MODULES`, covering cross-module pages and reports) and enabled modules. The module gate was removed in `fix/healthbuk-module-access` in favour of full ERPNext behavior for enabled modules: do not reintroduce broad business module blocking or business Custom DocPerm overrides.
 - Add platform/system/global setup item → hide from facility roles; if platform-only, add to `PLATFORM_ONLY_DOCTYPES`/`PLATFORM_ONLY_PAGES`.
 - New Workspace page:
   - selectable business module: gated by enabled modules
@@ -84,7 +84,7 @@ In `healthbuk_install._desired_custom_permissions`:
 - platform-only → no Facility Admin/User custom rows; cleanup stale rows
 - superadmin → full flags only for non-business installed non-child DocTypes (platform admin still bypasses via tenancy hooks)
 - User role table permlevel 1 row for Facility Admin remains required for staff role assignment
-- `remove_business_custom_permissions()` in `ensure_custom_permissions()` and the migration patch delete old business overrides
+- the self-contained one-time patch `remove_facility_business_custom_permissions` deletes old business overrides; `ensure_custom_permissions()` must not wipe them on every migrate
 
 ## Tests to add or update
 

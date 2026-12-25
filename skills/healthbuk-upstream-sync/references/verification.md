@@ -100,7 +100,7 @@ When UI/menu/permissions changed:
   - Setup sidebar shows only facility-admin items
   - enabled module workspace shows the same ERPNext links as superadmin (except platform-only Setup links); disabled module shells and links are hidden and blocked by URL/API
   - business documents (e.g. Sales Invoice, Journal Entry) create/submit using standard ERPNext role permissions
-  - facility-owned Setup records (Fiscal Year, Finance Book, Mode of Payment, ...) save for own facility and are isolated from other facilities; platform-only Setup is read-only
+  - facility-owned Setup records (Finance Book, Payment Terms Template, Cheque Print Template, ...) save for own facility and are isolated from other facilities; platform-wide Fiscal Year/Mode of Payment use their existing per-company child tables
   - Organization Branch/Department/Designation/Holiday List load and save for own facility
   - Authorization Rule/Email Digest/templates/Transaction Deletion Record load without platform errors
   - shared setup links are absent from module sidebars

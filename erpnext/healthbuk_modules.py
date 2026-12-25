@@ -35,22 +35,6 @@ SELECTABLE_MODULES = (
 SELECTABLE_MODULE_SET = frozenset(SELECTABLE_MODULES)
 DEFAULT_FACILITY_MODULES = ("Accounts",)
 
-# Modules that used to be offered by the facility picker.  They are no longer
-# selectable, so their business DocTypes are blocked instead of being treated
-# as base platform infrastructure.
-NON_SELECTABLE_BUSINESS_MODULES = frozenset(
-	{
-		"CRM",
-		"EDI",
-		"ERPNext Integrations",
-		"Integrations",
-		"Maintenance",
-		"Subcontracting",
-		"Support",
-		"Telephony",
-	}
-)
-
 # Standard ERPNext roles a facility admin/user receives for each enabled module.
 # Every role here is inside ``FACILITY_ROLE_CEILING``.
 MODULE_STANDARD_ROLES = {
@@ -91,11 +75,56 @@ MODULE_STANDARD_ROLES = {
 # Pages, reports and workspaces owned by more than one selectable module.
 # A shared item stays available as long as any owning module is enabled.
 SHARED_ITEM_MODULES = {
+	# Verified against the installed Page/Report/Workspace data: each target
+	# keeps its own module plus every selectable module whose workspace,
+	# sidebar or core DocType flow brings the user to it.
 	"doctype": {},
 	"page": {
+		"permission-manager": frozenset({"Core", "Setup", "Users"}),
 		"point-of-sale": frozenset({"Accounts", "Selling"}),
+		"sales-funnel": frozenset({"CRM", "Selling"}),
 	},
-	"report": {},
+	"report": {
+		"Accounts Payable": frozenset({"Accounts", "Buying"}),
+		"Accounts Payable Summary": frozenset({"Accounts", "Buying"}),
+		"Accounts Receivable": frozenset({"Accounts", "Selling"}),
+		"Accounts Receivable Summary": frozenset({"Accounts", "Selling"}),
+		"Address And Contacts": frozenset({"Buying", "Selling"}),
+		"Asset Depreciation Ledger": frozenset({"Accounts", "Assets"}),
+		"Asset Depreciations and Balances": frozenset({"Accounts", "Assets"}),
+		"Audit System Hooks": frozenset({"Build", "Custom"}),
+		"BOM Search": frozenset({"Manufacturing", "Stock"}),
+		"Billed Items To Be Received": frozenset({"Accounts", "Buying"}),
+		"Customer Credit Balance": frozenset({"Accounts", "Selling"}),
+		"Database Storage Usage By Tables": frozenset({"Core", "System"}),
+		"Document Share Report": frozenset({"Core", "Users"}),
+		"Electronic Invoice Register": frozenset({"Accounts", "Regional"}),
+		"Gross Profit": frozenset({"Accounts", "Selling"}),
+		"IRS 1099": frozenset({"Accounts", "Regional"}),
+		"Item Wise Consumption": frozenset({"Buying", "Stock"}),
+		"Item-wise Purchase Register": frozenset({"Accounts", "Buying"}),
+		"Item-wise Sales Register": frozenset({"Accounts", "Selling"}),
+		"Items To Be Requested": frozenset({"Buying", "Stock"}),
+		"Maintenance Schedules": frozenset({"Maintenance", "Quality Management"}),
+		"Permitted Documents For User": frozenset({"Core", "Users"}),
+		"Prepared Report Analytics": frozenset({"Core", "System"}),
+		"Purchase Invoice Trends": frozenset({"Accounts", "Buying"}),
+		"Purchase Receipt Trends": frozenset({"Buying", "Stock"}),
+		"Purchase Register": frozenset({"Accounts", "Buying"}),
+		"Quality Inspection Summary": frozenset({"Manufacturing", "Quality Management"}),
+		"Received Items To Be Billed": frozenset({"Accounts", "Buying"}),
+		"Sales Analytics": frozenset({"CRM", "Selling"}),
+		"Sales Invoice Trends": frozenset({"Accounts", "Selling"}),
+		"Sales Partners Commission": frozenset({"Accounts", "Selling"}),
+		"Sales Register": frozenset({"Accounts", "Selling"}),
+		"Subcontracted Items To Be Delivered": frozenset({"Manufacturing", "Subcontracting"}),
+		"Subcontracted Raw Materials To Be Received": frozenset({"Manufacturing", "Subcontracting"}),
+		"Subcontracting Inward Order Summary": frozenset({"Manufacturing", "Subcontracting"}),
+		"Supplier Ledger Summary": frozenset({"Accounts", "Buying"}),
+		"UAE VAT 201": frozenset({"Accounts", "Regional"}),
+		"User Doctype Permissions": frozenset({"Core", "Users"}),
+		"VAT Audit Report": frozenset({"Accounts", "Regional"}),
+	},
 	"workspace": {},
 }
 
@@ -361,8 +390,6 @@ def facility_supports_module(module: str | None, modules: set[str]) -> bool:
 		return True
 	if module in SELECTABLE_MODULE_SET:
 		return module in modules
-	if module in NON_SELECTABLE_BUSINESS_MODULES:
-		return False
 	# Setup, System and other base infrastructure follow the Setup rules.
 	return True
 
@@ -399,8 +426,6 @@ def facility_supports_item(
 		return True
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		return bool(owners.intersection(modules))
-	if all(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
-		return False
 	return True
 
 
@@ -487,12 +512,6 @@ def facility_supports_doctype_for_modules(doctype: str, modules: set[str]) -> bo
 		if _is_shared_support_doctype(doctype, owners):
 			return True
 		for enabled in modules:
-			if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(enabled, ()):
-				return True
-		return False
-	if all(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
-		# Shared masters are still readable when no module is enabled.
-		for enabled in SELECTABLE_MODULE_SET:
 			if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(enabled, ()):
 				return True
 		return False

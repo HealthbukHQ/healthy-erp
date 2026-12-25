@@ -342,6 +342,24 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			)
 		)
 
+	def test_ensure_custom_permissions_preserves_manual_business_permissions(self):
+		from erpnext.healthbuk_install import ensure_custom_permissions
+
+		row = frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": "Sales Invoice",
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": FACILITY_ADMIN_ROLE,
+				"permlevel": 0,
+				"if_owner": 0,
+				"read": 1,
+			}
+		).insert(ignore_permissions=True)
+		ensure_custom_permissions()
+		self.assertTrue(frappe.db.exists("Custom DocPerm", row.name))
+
 	def test_platform_only_setup_records_are_read_only_for_facility_admin(self):
 		arena_admin = self._make_user(
 			"_hb_setup_readonly@example.com",
@@ -365,29 +383,28 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			company=ARENA,
 		)
 		with self.set_user(arena_admin):
-			fiscal_year = frappe.get_doc(
+			finance_book = frappe.get_doc(
 				{
-					"doctype": "Fiscal Year",
-					"year": "2098",
-					"year_start_date": "2098-01-01",
-					"year_end_date": "2098-12-31",
+					"doctype": "Finance Book",
+					"finance_book_name": "_Test Arena Finance Book",
 				}
 			).insert()
-			self.assertEqual(fiscal_year.company, ARENA)
-			mop = frappe.get_doc(
+			self.assertEqual(finance_book.company, ARENA)
+			payment_terms = frappe.get_doc(
 				{
-					"doctype": "Mode of Payment",
-					"mode_of_payment": "_Test Arena Mode of Payment",
+					"doctype": "Payment Terms Template",
+					"template_name": "_Test Arena Payment Terms",
+					"terms": [{"invoice_portion": 100}],
 				}
 			).insert()
-			self.assertEqual(mop.company, ARENA)
+			self.assertEqual(payment_terms.company, ARENA)
 			self.assertIn(
-				fiscal_year.name,
-				frappe.get_list("Fiscal Year", pluck="name", limit_page_length=0),
+				finance_book.name,
+				frappe.get_list("Finance Book", pluck="name", limit_page_length=0),
 			)
 			self.assertIn(
-				mop.name,
-				frappe.get_list("Mode of Payment", pluck="name", limit_page_length=0),
+				payment_terms.name,
+				frappe.get_list("Payment Terms Template", pluck="name", limit_page_length=0),
 			)
 
 		# Another facility cannot see or edit the records.
@@ -402,21 +419,31 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		self.assertEqual(get_allowed_companies(other_admin), {PLATFORM})
 		with self.set_user(other_admin):
 			self.assertNotIn(
-				fiscal_year.name,
-				frappe.get_list("Fiscal Year", pluck="name", limit_page_length=0),
+				finance_book.name,
+				frappe.get_list("Finance Book", pluck="name", limit_page_length=0),
 			)
 			self.assertNotIn(
-				mop.name,
-				frappe.get_list("Mode of Payment", pluck="name", limit_page_length=0),
+				payment_terms.name,
+				frappe.get_list(
+					"Payment Terms Template", pluck="name", limit_page_length=0
+				),
 			)
-			self.assertFalse(frappe.has_permission("Fiscal Year", "write", doc=fiscal_year))
-			self.assertFalse(frappe.has_permission("Mode of Payment", "write", doc=mop))
+			self.assertFalse(frappe.has_permission("Finance Book", "write", doc=finance_book))
+			self.assertFalse(
+				frappe.has_permission("Payment Terms Template", "write", doc=payment_terms)
+			)
 
 		# Platform-only Setup items remain platform-only.
 		for doctype in ("Currency", "Accounts Settings"):
 			self.assertIn(doctype, PLATFORM_ONLY_SETUP_DOCTYPES)
-		for doctype in ("Fiscal Year", "Mode of Payment"):
+		for doctype in ("Finance Book", "Payment Terms Template"):
 			self.assertIn(doctype, FACILITY_OWNED_SETUP_DOCTYPES)
+		# Fiscal Year and Mode of Payment already expose per-company child
+		# tables, so they stay platform-wide instead of gaining a redundant
+		# single company field.
+		for doctype in ("Fiscal Year", "Mode of Payment"):
+			self.assertIn(doctype, SHARED_PLATFORM_DOCTYPES)
+			self.assertFalse(frappe.get_meta(doctype).get_field("company"))
 
 	def test_facility_cannot_access_another_facility_sales_invoice(self):
 		arena_admin = self._make_user(
@@ -883,7 +910,11 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			company=ARENA,
 		)
 		shared = frappe.get_doc(
-			{"doctype": "Print Heading", "print_heading": "_Test Platform Print Heading"}
+			{
+				"doctype": "Print Heading",
+				"print_heading": "_Test Platform Print Heading",
+				"company": PLATFORM,
+			}
 		).insert(ignore_permissions=True)
 		self.assertEqual(shared.company, PLATFORM)
 
@@ -1055,7 +1086,6 @@ class TestHealthBukTenancy(IntegrationTestCase):
 					"System Settings",
 					"Global Defaults",
 					"Data Import",
-					"Call Log",
 				}.intersection(setup_targets)
 			)
 			self.assertEqual(

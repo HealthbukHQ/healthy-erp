@@ -134,8 +134,6 @@ FACILITY_DIRECT_DOCTYPES = {
 	'Work Order',
 	'Cheque Print Template',
 	'Finance Book',
-	'Fiscal Year',
-	'Mode of Payment',
 	'Payment Terms Template',
 }
 
@@ -357,6 +355,7 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Employee Group',
 	'Error Log',
 	'File Blob',
+	'Fiscal Year',
 	'Financial Report Template',
 	'Flow Agent',
 	'Flow Agent Memory',
@@ -412,6 +411,7 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Module Def',
 	'Module Onboarding',
 	'Module Profile',
+	'Mode of Payment',
 	'Monthly Distribution',
 	'Navbar Settings',
 	'Network Printer Settings',
@@ -590,10 +590,8 @@ FACILITY_OWNED_SETUP_DOCTYPES = frozenset(
 		"Cost Center",
 		"Dunning Type",
 		"Finance Book",
-		"Fiscal Year",
 		"Journal Entry Template",
 		"Lower Deduction Certificate",
-		"Mode of Payment",
 		"Payment Terms Template",
 	}
 )

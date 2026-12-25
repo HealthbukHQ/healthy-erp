@@ -42,7 +42,6 @@ from erpnext.healthbuk_doctype_registry import (
 )
 from erpnext.healthbuk_modules import (
 	DEFAULT_FACILITY_MODULES,
-	NON_SELECTABLE_BUSINESS_MODULES,
 	SELECTABLE_MODULE_SET,
 	SELECTABLE_MODULES,
 	can_manage_facility_modules,
@@ -311,8 +310,6 @@ def _module_item_allowed(
 		return True
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		return bool(owners.intersection(enabled_modules))
-	if all(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
-		return False
 	return True
 
 
@@ -764,7 +761,7 @@ def _link_value_accessible_sql(
 		meta = frappe.get_meta(target)
 		if meta.get_field("module"):
 			table = _table(target)
-			blocked_modules = set(SELECTABLE_MODULE_SET) | set(NON_SELECTABLE_BUSINESS_MODULES)
+			blocked_modules = set(SELECTABLE_MODULE_SET)
 			return (
 				f"exists (select 1 from {table} `hb_ls_t` where `hb_ls_t`.`name` = {name_expr} "
 				f"and (ifnull(`hb_ls_t`.`module`, '') not in ({_sql_in(blocked_modules)}) "
@@ -903,7 +900,7 @@ def _shared_module_condition_sql(doctype: str, enabled_modules: set[str]) -> str
 	if not meta.get_field("module"):
 		return None
 	table = _table(doctype)
-	blocked_modules = set(SELECTABLE_MODULE_SET) | set(NON_SELECTABLE_BUSINESS_MODULES)
+	blocked_modules = set(SELECTABLE_MODULE_SET)
 	blocked = _sql_in(blocked_modules)
 	enabled = _sql_in(enabled_modules)
 	return (
@@ -1528,12 +1525,6 @@ def validate_document_policy(doc, method=None):
 		validate_facility_admin_fields(doc)
 	user = frappe.session.user
 	if is_platform_admin(user):
-		if doc.doctype in FACILITY_OPTIONAL_DOCTYPES and not doc.get("company"):
-			platform = frappe.db.get_value("Company", {"is_platform_facility": 1}, "name") or frappe.db.get_value(
-				"Company", {}, "name", order_by="creation asc"
-			)
-			if platform:
-				doc.set("company", platform)
 		return
 	category = classify_doctype(doc.doctype)
 	if category is None:
@@ -2560,12 +2551,20 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			module_icons = app.get("module_icons")
 			if isinstance(module_icons, list):
 				hidden_slugs = {
-					m.lower().replace(" ", "-")
-					for m in (
-						(set(SELECTABLE_MODULES) - enabled_modules)
-						| set(NON_SELECTABLE_BUSINESS_MODULES)
-					)
-				} | {"integrations", "system", "printing", "setup", "users", "crm"}
+					m.lower().replace(" ", "-") for m in (set(SELECTABLE_MODULES) - enabled_modules)
+				} | {
+					"crm",
+					"edi",
+					"integrations",
+					"maintenance",
+					"printing",
+					"setup",
+					"subcontracting",
+					"support",
+					"system",
+					"telephony",
+					"users",
+				}
 				app["module_icons"] = [
 					icon
 					for icon in module_icons
@@ -2663,7 +2662,16 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 	module_app = bootinfo.get("module_app")
 	if isinstance(module_app, dict):
 		for module in list(module_app.keys()):
-			if module in NON_SELECTABLE_BUSINESS_MODULES:
+			if module in {
+				"CRM",
+				"EDI",
+				"ERPNext Integrations",
+				"Integrations",
+				"Maintenance",
+				"Subcontracting",
+				"Support",
+				"Telephony",
+			}:
 				module_app.pop(module, None)
 			elif module in SELECTABLE_MODULE_SET and module not in enabled_modules:
 				module_app.pop(module, None)
@@ -2768,8 +2776,6 @@ def _sidebar_shell_allowed(user, shell: str, entry: dict, enabled_modules: set[s
 			module = None
 	if module in SELECTABLE_MODULE_SET:
 		return module in enabled_modules
-	if module in NON_SELECTABLE_BUSINESS_MODULES:
-		return False
 	if shell in FACILITY_ADMIN_ALLOWED_SHELLS:
 		return is_facility_admin(user)
 	return False
@@ -2898,8 +2904,6 @@ def _boot_workspace_allowed(
 		owners.add(module)
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		return bool(owners.intersection(enabled_modules))
-	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
-		return False
 	return workspace_name == "Home"
 
 
@@ -2913,8 +2917,6 @@ def _workspace_page_allowed(user, page: dict, enabled_modules: set[str], allowed
 		return bool(owners.intersection(enabled_modules)) and _boot_item_allowed(
 			page, enabled_modules, allowed, user=user
 		)
-	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
-		return False
 	return name == "Home"
 
 
