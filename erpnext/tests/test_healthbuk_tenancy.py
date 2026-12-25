@@ -51,6 +51,7 @@ from erpnext.healthbuk_tenancy import (
 	validate_document_policy,
 	_guard_client_method,
 	_guard_doctype_request,
+	_guard_report_request,
 )
 from frappe.tests import IntegrationTestCase
 
@@ -159,6 +160,18 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			"name",
 			order_by="name asc",
 		)
+
+	def _facility_mode_account(self, company):
+		return frappe.db.get_value(
+			"Account",
+			{
+				"company": company,
+				"is_group": 0,
+				"account_type": ("in", ["Bank", "Cash", "Receivable"]),
+			},
+			"name",
+			order_by="name asc",
+		) or self._facility_account(company)
 
 	def test_facility_user_sees_only_own_facility_and_not_platform(self):
 		arena_admin = self._make_user(
@@ -288,6 +301,228 @@ class TestHealthBukTenancy(IntegrationTestCase):
 					get_permission_query_conditions(arena_admin, master), "1=0"
 				)
 				_guard_doctype_request("read", master)
+
+	def test_nonselectable_modules_blocked_by_url_list_and_api(self):
+		arena_admin = self._make_user(
+			"_hb_nonselect_adm@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		self._set_modules(ARENA, {"Accounts"})
+		for doctype in ("Lead", "Issue", "Subcontracting Order"):
+			self.assertFalse(facility_supports_doctype(doctype, ARENA), doctype)
+			with self.set_user(arena_admin):
+				self.assertEqual(
+					get_permission_query_conditions(arena_admin, doctype), "1=0"
+				)
+				with self.assertRaises(frappe.PermissionError):
+					_guard_doctype_request("read", doctype)
+				old_request = getattr(frappe.local, "request", None)
+				try:
+					frappe.local.request = SimpleNamespace(
+						path=f"/api/v2/document/{doctype}", method="GET"
+					)
+					with self.assertRaises(frappe.PermissionError):
+						before_request()
+				finally:
+					frappe.local.request = old_request
+			with self.set_user(arena_admin):
+				old_form = getattr(frappe.local, "form_dict", None)
+				try:
+					frappe.local.form_dict = {
+						"report_name": "Lead Conversion Time"
+					}
+					self.assertFalse(
+						facility_supports_item("report", "Lead Conversion Time", ARENA)
+					)
+					with self.assertRaises(frappe.PermissionError):
+						_guard_report_request(
+							"report", "frappe.desk.query_report.run", arena_admin
+						)
+				finally:
+					frappe.local.form_dict = old_form
+		# Shared masters needed by a non-selectable module stay readable.
+		self.assertTrue(facility_supports_doctype("Supplier", ARENA))
+		self.assertTrue(facility_supports_doctype("Item", ARENA))
+
+	def test_base_module_reports_and_pages_blocked_by_url(self):
+		arena_admin = self._make_user(
+			"_hb_base_report_adm@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		self._set_modules(ARENA, {"Accounts"})
+		for report in (
+			"Audit System Hooks",
+			"Database Storage Usage By Tables",
+			"Permitted Documents For User",
+		):
+			self.assertFalse(
+				facility_supports_item("report", report, ARENA), report
+			)
+		self.assertFalse(facility_supports_item("page", "permission-manager", ARENA))
+		with self.set_user(arena_admin):
+			old_form = getattr(frappe.local, "form_dict", None)
+			old_request = getattr(frappe.local, "request", None)
+			try:
+				frappe.local.form_dict = {"report_name": "Audit System Hooks"}
+				with self.assertRaises(frappe.PermissionError):
+					_guard_report_request("report", "frappe.desk.query_report.run", arena_admin)
+				frappe.local.request = SimpleNamespace(
+					path="/api/method/frappe.desk.query_report.run", method="GET"
+				)
+				with self.assertRaises(frappe.PermissionError):
+					before_request()
+
+				frappe.local.form_dict = {"name": "permission-manager"}
+				with self.assertRaises(frappe.PermissionError):
+					_guard_client_method(
+						"frappe.desk.desk_page.getpage", arena_admin, "GET"
+					)
+				frappe.local.request = SimpleNamespace(
+					path="/api/method/frappe.desk.desk_page.getpage", method="GET"
+				)
+				with self.assertRaises(frappe.PermissionError):
+					before_request()
+				with self.assertRaises(frappe.PermissionError):
+					_guard_doctype_request("read", "Page", "permission-manager")
+			finally:
+				frappe.local.form_dict = old_form
+				frappe.local.request = old_request
+
+	def test_fiscal_year_scoped_through_companies_child_table(self):
+		frappe.db.set_value("Company", PLATFORM, "is_platform_facility", 0)
+		clear_module_cache()
+		self._set_modules(ARENA, {"Accounts"})
+		self._set_modules(PLATFORM, {"Accounts"})
+		arena_admin = self._make_user(
+			"_hb_fy_arena@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		other_admin = self._make_user(
+			"_hb_fy_other@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=PLATFORM,
+		)
+		with self.set_user(arena_admin):
+			arena_fy = frappe.get_doc(
+				{
+					"doctype": "Fiscal Year",
+					"year": "2096",
+					"year_start_date": "2096-01-01",
+					"year_end_date": "2096-12-31",
+					"companies": [{"company": ARENA}],
+				}
+			).insert()
+			self.assertTrue(frappe.has_permission("Fiscal Year", "write", doc=arena_fy))
+			self.assertIn(
+				arena_fy.name,
+				frappe.get_list("Fiscal Year", pluck="name", limit_page_length=0),
+			)
+		with self.set_user(other_admin):
+			other_fy = frappe.get_doc(
+				{
+					"doctype": "Fiscal Year",
+					"year": "2097",
+					"year_start_date": "2097-01-01",
+					"year_end_date": "2097-12-31",
+					"companies": [{"company": PLATFORM}],
+				}
+			).insert()
+			self.assertNotIn(
+				arena_fy.name,
+				frappe.get_list("Fiscal Year", pluck="name", limit_page_length=0),
+			)
+			self.assertIn(
+				other_fy.name,
+				frappe.get_list("Fiscal Year", pluck="name", limit_page_length=0),
+			)
+			self.assertFalse(frappe.has_permission("Fiscal Year", "write", doc=arena_fy))
+		# A record with no company rows is a read-only platform default.
+		default_fy = frappe.get_doc(
+			{
+				"doctype": "Fiscal Year",
+				"year": "2095",
+				"year_start_date": "2095-01-01",
+				"year_end_date": "2095-12-31",
+			}
+		).insert(ignore_permissions=True)
+		with self.set_user(arena_admin):
+			self.assertIn(
+				default_fy.name,
+				frappe.get_list("Fiscal Year", pluck="name", limit_page_length=0),
+			)
+			self.assertTrue(frappe.has_permission("Fiscal Year", "read", doc=default_fy))
+			self.assertFalse(frappe.has_permission("Fiscal Year", "write", doc=default_fy))
+			with self.assertRaises(frappe.PermissionError):
+				frappe.get_doc("Fiscal Year", default_fy.name).save()
+
+	def test_mode_of_payment_scoped_through_accounts_child_table(self):
+		frappe.db.set_value("Company", PLATFORM, "is_platform_facility", 0)
+		clear_module_cache()
+		self._set_modules(ARENA, {"Accounts"})
+		self._set_modules(PLATFORM, {"Accounts"})
+		arena_admin = self._make_user(
+			"_hb_mop_arena@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		other_admin = self._make_user(
+			"_hb_mop_other@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=PLATFORM,
+		)
+		with self.set_user(arena_admin):
+			arena_mop = frappe.get_doc(
+				{
+					"doctype": "Mode of Payment",
+					"mode_of_payment": "_Test Arena Scoped MOP",
+					"accounts": [
+						{
+							"company": ARENA,
+							"default_account": self._facility_mode_account(ARENA),
+						}
+					],
+				}
+			).insert()
+			self.assertIn(
+				arena_mop.name,
+				frappe.get_list("Mode of Payment", pluck="name", limit_page_length=0),
+			)
+		with self.set_user(other_admin):
+			other_mop = frappe.get_doc(
+				{
+					"doctype": "Mode of Payment",
+					"mode_of_payment": "_Test Other Scoped MOP",
+					"accounts": [
+						{
+							"company": PLATFORM,
+							"default_account": self._facility_mode_account(PLATFORM),
+						}
+					],
+				}
+			).insert()
+			other_list = frappe.get_list(
+				"Mode of Payment", pluck="name", limit_page_length=0
+			)
+			self.assertNotIn(arena_mop.name, other_list)
+			self.assertIn(other_mop.name, other_list)
+			self.assertFalse(frappe.has_permission("Mode of Payment", "write", doc=arena_mop))
+		default_mop = frappe.get_doc(
+			{
+				"doctype": "Mode of Payment",
+				"mode_of_payment": "_Test Platform Default MOP",
+			}
+		).insert(ignore_permissions=True)
+		with self.set_user(arena_admin):
+			self.assertIn(
+				default_mop.name,
+				frappe.get_list("Mode of Payment", pluck="name", limit_page_length=0),
+			)
+			self.assertTrue(frappe.has_permission("Mode of Payment", "read", doc=default_mop))
+			self.assertFalse(frappe.has_permission("Mode of Payment", "write", doc=default_mop))
+			self.assertFalse(frappe.has_permission("Mode of Payment", "write", doc=other_mop))
 
 	def test_accounts_module_roles_give_standard_business_permissions(self):
 		arena_admin = self._make_user(
@@ -436,13 +671,10 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		# Platform-only Setup items remain platform-only.
 		for doctype in ("Currency", "Accounts Settings"):
 			self.assertIn(doctype, PLATFORM_ONLY_SETUP_DOCTYPES)
-		for doctype in ("Finance Book", "Payment Terms Template"):
+		for doctype in ("Finance Book", "Payment Terms Template", "Fiscal Year", "Mode of Payment"):
 			self.assertIn(doctype, FACILITY_OWNED_SETUP_DOCTYPES)
-		# Fiscal Year and Mode of Payment already expose per-company child
-		# tables, so they stay platform-wide instead of gaining a redundant
-		# single company field.
 		for doctype in ("Fiscal Year", "Mode of Payment"):
-			self.assertIn(doctype, SHARED_PLATFORM_DOCTYPES)
+			self.assertNotIn(doctype, SHARED_PLATFORM_DOCTYPES)
 			self.assertFalse(frappe.get_meta(doctype).get_field("company"))
 
 	def test_facility_cannot_access_another_facility_sales_invoice(self):
@@ -1086,6 +1318,7 @@ class TestHealthBukTenancy(IntegrationTestCase):
 					"System Settings",
 					"Global Defaults",
 					"Data Import",
+					"Call Log",
 				}.intersection(setup_targets)
 			)
 			self.assertEqual(

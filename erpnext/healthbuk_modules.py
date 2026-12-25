@@ -35,6 +35,29 @@ SELECTABLE_MODULES = (
 SELECTABLE_MODULE_SET = frozenset(SELECTABLE_MODULES)
 DEFAULT_FACILITY_MODULES = ("Accounts",)
 
+# Modules that are no longer offered by the facility picker and whose
+# business DocTypes are blocked for every facility.  They can be reopened
+# later by changing this set and the picker.
+NON_SELECTABLE_BUSINESS_MODULES = frozenset(
+	{
+		"CRM",
+		"EDI",
+		"ERPNext Integrations",
+		"Integrations",
+		"Maintenance",
+		"Subcontracting",
+		"Support",
+		"Telephony",
+	}
+)
+
+# Base-module items have no selectable module owner.  Keep only platform/UI
+# essentials open to facilities; reports and other base pages stay blocked
+# (the Setup menu allow-list is applied separately in healthbuk_tenancy).
+BASE_MODULE_ALLOWED_PAGES = frozenset({"desktop", "notifications", "profile", "search"})
+BASE_MODULE_ALLOWED_REPORTS: frozenset[str] = frozenset()
+BASE_MODULE_ALLOWED_WORKSPACES = frozenset({"Home"})
+
 # Standard ERPNext roles a facility admin/user receives for each enabled module.
 # Every role here is inside ``FACILITY_ROLE_CEILING``.
 MODULE_STANDARD_ROLES = {
@@ -345,18 +368,26 @@ def get_doctype_module(doctype: str) -> str | None:
 		return None
 
 
-def _get_item_module(item_type: str, name: str) -> str | None:
-	if not name:
-		return None
-	if item_type == "doctype":
-		return get_doctype_module(name)
+def _item_modules_map(item_type: str) -> dict[str, str]:
 	doctype = {"page": "Page", "report": "Report", "workspace": "Workspace"}.get(item_type)
 	if not doctype:
-		return None
+		return {}
+	cache = _cache()
+	key = f"module_map::{item_type}"
+	if key in cache:
+		return cache[key]
 	try:
-		return frappe.db.get_value(doctype, name, "module")
+		rows = frappe.get_all(
+			doctype,
+			fields=["name", "module"],
+			limit_page_length=0,
+			ignore_permissions=True,
+		)
+		mapping = {row.name: row.module for row in rows if row.module}
 	except Exception:
-		return None
+		mapping = {}
+	cache[key] = mapping
+	return mapping
 
 
 def get_owning_modules(item_type: str, name: str) -> set[str]:
@@ -366,21 +397,43 @@ def get_owning_modules(item_type: str, name: str) -> set[str]:
 		item_type = "doctype"
 	if not name or item_type not in SHARED_ITEM_MODULES:
 		return set()
+	cache = _cache()
+	key = f"owners::{item_type}::{name}"
+	if key in cache:
+		return set(cache[key])
 	modules = set()
-	module = _get_item_module(item_type, name)
+	module = (
+		get_doctype_module(name)
+		if item_type == "doctype"
+		else _item_modules_map(item_type).get(name)
+	)
 	if module:
 		modules.add(module)
 	modules.update(SHARED_ITEM_MODULES[item_type].get(name, ()))
-	return {module for module in modules if module}
+	result = {module for module in modules if module}
+	cache[key] = frozenset(result)
+	return set(result)
 
 
 def _is_shared_support_doctype(doctype: str, owners: set[str]) -> bool:
-	"""Whether another selectable module brings users to ``doctype`` as a master."""
-	for module in SELECTABLE_MODULE_SET:
+	"""Whether another module brings users to ``doctype`` as a shared master."""
+	for module in SUPPORT_DOCTYPES_BY_MODULE:
 		if module in owners:
 			continue
 		if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(module, ()):
 			return True
+	return False
+
+
+def base_module_item_allowed(item_type: str, name: str | None) -> bool:
+	"""Base/Setup-owned items stay closed unless explicitly allow-listed."""
+	item_type = (item_type or "").lower()
+	if item_type == "page":
+		return bool(name) and name in BASE_MODULE_ALLOWED_PAGES
+	if item_type == "report":
+		return bool(name) and name in BASE_MODULE_ALLOWED_REPORTS
+	if item_type == "workspace":
+		return bool(name) and name in BASE_MODULE_ALLOWED_WORKSPACES
 	return False
 
 
@@ -390,6 +443,8 @@ def facility_supports_module(module: str | None, modules: set[str]) -> bool:
 		return True
 	if module in SELECTABLE_MODULE_SET:
 		return module in modules
+	if module in NON_SELECTABLE_BUSINESS_MODULES:
+		return False
 	# Setup, System and other base infrastructure follow the Setup rules.
 	return True
 
@@ -426,7 +481,9 @@ def facility_supports_item(
 		return True
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		return bool(owners.intersection(modules))
-	return True
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
+	return base_module_item_allowed(item_type, name)
 
 
 def can_manage_facility_modules(user: str | None = None) -> bool:
@@ -509,6 +566,13 @@ def facility_supports_doctype_for_modules(doctype: str, modules: set[str]) -> bo
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		if owners.intersection(modules):
 			return True
+		if _is_shared_support_doctype(doctype, owners):
+			return True
+		for enabled in modules:
+			if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(enabled, ()):
+				return True
+		return False
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
 		if _is_shared_support_doctype(doctype, owners):
 			return True
 		for enabled in modules:

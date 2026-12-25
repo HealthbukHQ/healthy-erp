@@ -96,17 +96,19 @@ Preserve:
 Selectable modules (the 8 module picker options):
 `Accounts`, `Buying`, `Selling`, `Stock`, `Manufacturing`, `Projects`, `Assets`, `Quality Management`.
 
-The former selectable modules (`CRM`, `Integrations`, `Maintenance`, `Subcontracting`, `Support`, `Telephony`, plus `EDI`) were removed from the picker and from `SELECTABLE_MODULES` in the `fix/healthbuk-module-access` change. Their DocTypes have no selectable module owner and follow role/Setup rules rather than a special blanket block. Do not bring them back into the picker during upstream sync.
+The former selectable modules (`CRM`, `Integrations`, `Maintenance`, `Subcontracting`, `Support`, `Telephony`, plus `EDI`) were removed from the picker and from `SELECTABLE_MODULES` in the `fix/healthbuk-module-access` change. They remain in `NON_SELECTABLE_BUSINESS_MODULES` and their business DocTypes are blocked for every facility (URL, list, form, report and API), except shared masters that another module needs through `SUPPORT_DOCTYPES_BY_MODULE` (for example `Item`/`Supplier` used by Subcontracting). Do not bring them back into the picker or remove this block unless explicitly decided.
 
 Preserve:
 - `Accounts` default for new facilities; removable by superadmin
 - module changes restricted to HealthBuk Superadmin (cloud) or self-hosted System Manager
 - D1 module rule in `healthbuk_modules.facility_supports_doctype` / `facility_supports_item`:
-  - disabled module blocks lists/forms/search/create/submit/reports/linking/API for module-owned items
-  - an item owned by more than one selectable module (verified map in `SHARED_ITEM_MODULES`: pages such as Selling + Accounts `point-of-sale`, plus cross-module reports linked from workspaces/sidebars) is allowed when any owning module is enabled
+  - disabled enabled-selectable module blocks lists/forms/search/create/submit/reports/linking/API for module-owned items
+  - an item owned by more than one selectable module (verified `SHARED_ITEM_MODULES` map: pages such as Selling + Accounts `point-of-sale`, plus 39 cross-module reports checked against installed workspace/sidebar links) is allowed when any owning module is enabled
   - shared masters in `SUPPORT_DOCTYPES_BY_MODULE` (Customer, Supplier, Item, Price List, Warehouse, taxes, payment terms, ...) stay open even when their owning module is off, including when no module is enabled
-  - items with no selectable owner (Setup, System, platform pages) follow the Setup rules instead of the module rule
+  - `NON_SELECTABLE_BUSINESS_MODULES` (CRM, Support, Maintenance, Subcontracting, Telephony, EDI, Integrations) are blocked even though they have no picker option; shared support-list masters stay readable
+  - base-module pages/reports (owned only by Core/System/Users/Build/Custom/Regional etc.) have no selectable owner and are blocked for facilities unless explicitly allow-listed: only Desk shell pages `desktop`, `notifications`, `profile`, `search` and the `Home` workspace are allowed; `PLATFORM_ONLY_PAGES` (including `permission-manager`) stay blocked by URL/API; base-module reports are blocked by URL/API
   - module rule only adds a block; roles and facility scope still apply
+- ownership lookups are request-cached (`get_owning_modules` + one batched module map per page/report/workspace type) so a full menu does not issue one lookup per item
 - `Facility Module` child table and Company `enabled_modules`; picker limited to the 8 modules in `company.js` and `facility_module.json`
 
 ## 8. Setup and menu architecture
@@ -140,9 +142,9 @@ Platform-only Setup (superadmin only; read-only for facilities, hidden from faci
 - `Currency`, `Currency Exchange`, `Currency Exchange Settings`, `Accounts Settings`, `Accounting Dimension`, `Account Category`, `Financial Report Template`, `Subscription Settings`, `Tax Category`, `Tax Withholding Group`
 
 Facility-owned Setup (each facility manages its own; Facility Admin writes, Facility User reads):
-- `Finance Book`, `Payment Terms Template`, `Cheque Print Template`, `Cost Center`, `Dunning Type`, `Journal Entry Template`, `Lower Deduction Certificate`
+- `Finance Book`, `Payment Terms Template`, `Cheque Print Template`, `Cost Center`, `Dunning Type`, `Journal Entry Template`, `Lower Deduction Certificate`, `Fiscal Year`, `Mode of Payment`
 - `Finance Book`, `Payment Terms Template`, `Cheque Print Template` have no company link, so they get one through `healthbuk_install.ensure_facility_owned_setup_fields()` (idempotent custom field, same pattern as optional template fields) and are scoped per facility.
-- `Fiscal Year` and `Mode of Payment` stay platform-wide shared setup (read-only for facilities) because they already expose per-company child tables (`companies` and `accounts`) and a single `company` field would conflict with them.
+- `Fiscal Year` and `Mode of Payment` do not get a `company` field; they are scoped through their existing per-company child tables (`companies` / `Fiscal Year Company` and `accounts` / `Mode of Payment Account`) in query conditions, document checks, validation and link/reference SQL. Records with no child company rows are platform-wide defaults: readable by facilities, read-only for them, editable only by superadmin. New facility Fiscal Year records default to the facility's company row; new Mode of Payment records need a company account row for the facility.
 
 ### Platform-only / Superadmin only
 At minimum:

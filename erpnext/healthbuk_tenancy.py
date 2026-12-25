@@ -28,6 +28,7 @@ import frappe
 from frappe import _
 
 from erpnext.healthbuk_doctype_registry import (
+	FACILITY_CHILD_SCOPED_SETUP_DOCTYPES,
 	FACILITY_CONTACT_DOCTYPES,
 	FACILITY_DIRECT_DOCTYPES,
 	FACILITY_LINK_DOCTYPES,
@@ -42,8 +43,10 @@ from erpnext.healthbuk_doctype_registry import (
 )
 from erpnext.healthbuk_modules import (
 	DEFAULT_FACILITY_MODULES,
+	NON_SELECTABLE_BUSINESS_MODULES,
 	SELECTABLE_MODULE_SET,
 	SELECTABLE_MODULES,
+	base_module_item_allowed,
 	can_manage_facility_modules,
 	clear_module_cache,
 	facility_supports_doctype,
@@ -310,6 +313,10 @@ def _module_item_allowed(
 		return True
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		return bool(owners.intersection(enabled_modules))
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
+	if item_type in ("page", "report", "workspace"):
+		return base_module_item_allowed(item_type, name)
 	return True
 
 
@@ -324,14 +331,57 @@ def _report_allowed(
 		owners.add(module_hint)
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		return bool(owners.intersection(enabled_modules))
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
 	if owners:
-		# Setup/global and removed-module reports stay hidden from module menus.
+		# Base-module reports are not on a facility allow-list.
 		return False
 	return True
 
 
 def _supported_companies(doctype: str, companies: set[str]) -> set[str]:
 	return {company for company in companies if facility_supports_doctype(doctype, company)}
+
+
+def _child_scoped_setup_info(doctype: str | None):
+	return FACILITY_CHILD_SCOPED_SETUP_DOCTYPES.get(doctype or "")
+
+
+def _doc_child_companies(doc) -> set[str]:
+	info = _child_scoped_setup_info(getattr(doc, "doctype", None))
+	if not info:
+		return set()
+	fieldname, _child_doctype = info
+	return {
+		row.get("company")
+		for row in (doc.get(fieldname) or [])
+		if row.get("company")
+	}
+
+
+def _doc_has_child_rows(doc) -> bool:
+	info = _child_scoped_setup_info(getattr(doc, "doctype", None))
+	if not info:
+		return False
+	fieldname, _child_doctype = info
+	return bool(doc.get(fieldname) or [])
+
+
+def _child_scope_condition_sql(doctype: str, alias: str, companies: set[str]) -> str:
+	fieldname, child_doctype = FACILITY_CHILD_SCOPED_SETUP_DOCTYPES[doctype]
+	child_table = _table(child_doctype)
+	dt_esc = frappe.db.escape(doctype)
+	field_esc = frappe.db.escape(fieldname)
+	values = _sql_in(companies)
+	base = (
+		f"`hb_sc`.`parent` = {alias}.`name` and "
+		f"`hb_sc`.`parenttype` = {dt_esc} and `hb_sc`.`parentfield` = {field_esc}"
+	)
+	return (
+		f"(not exists (select 1 from {child_table} `hb_sc` where {base}) "
+		f"or exists (select 1 from {child_table} `hb_sc` where {base} "
+		f"and `hb_sc`.`company` in ({values})))"
+	)
 
 
 def _user_can_manage_target_user(actor: str, target_user: str, allowed: set[str]) -> bool:
@@ -500,6 +550,9 @@ def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 
 			doc = frappe.get_doc(doctype, name)
 		except Exception:
 			return False
+		if _child_scoped_setup_info(doctype):
+			companies = _doc_child_companies(doc)
+			return not companies or bool(companies.intersection(allowed))
 		company = doc.get("company")
 		if doctype == "Department" and not company:
 			# Root of the Department tree is shared across facilities.
@@ -591,6 +644,15 @@ def _can_access_reference_doc(doc, allowed: set[str], depth: int = 0) -> bool:
 def _get_doc_company_and_allowed(doc, allowed: set[str], depth: int = 0) -> tuple[bool, str | None]:
 	category = classify_doctype(doc.doctype)
 	if category == "company":
+		if _child_scoped_setup_info(doc.doctype):
+			companies = _doc_child_companies(doc)
+			if not companies:
+				return True, None
+			matched = companies.intersection(allowed)
+			return (
+				bool(matched) and facility_supports_doctype(doc.doctype, next(iter(matched))),
+				next(iter(matched), None),
+			)
 		company = doc.get("company")
 		return bool(company) and company in allowed and facility_supports_doctype(doc.doctype, company), company
 	if category == "system" and doc.doctype == "Company":
@@ -677,10 +739,17 @@ def _accessible_direct_union_sql(companies: set[str]) -> str:
 				continue
 			if not facility_supports_doctype(doctype, company, modules):
 				continue
-			parts.append(
-				f"select {frappe.db.escape(doctype)} as doctype, `name`, {company_esc} as company "
-				f"from {_table(doctype)} where `company` = {company_esc}"
-			)
+			if _child_scoped_setup_info(doctype):
+				parts.append(
+					f"select {frappe.db.escape(doctype)} as doctype, `name`, {company_esc} as company "
+					f"from {_table(doctype)} `hb_sc_doc` where "
+					f"{_child_scope_condition_sql(doctype, '`hb_sc_doc`', {company})}"
+				)
+			else:
+				parts.append(
+					f"select {frappe.db.escape(doctype)} as doctype, `name`, {company_esc} as company "
+					f"from {_table(doctype)} where `company` = {company_esc}"
+				)
 		for doctype in sorted(FACILITY_RESTRICTED_DOCTYPES):
 			if not frappe.db.table_exists(doctype):
 				continue
@@ -716,10 +785,17 @@ def _dynamic_link_condition_sql(
 				f"({table}.`{doctype_field}` = {frappe.db.escape(target)} and ifnull({table}.`{name_field}`, '') != '')"
 			)
 		elif category == "company":
-			conditions.append(
-				f"({table}.`{doctype_field}` = {frappe.db.escape(target)} and {table}.`{name_field}` in "
-				f"(select `name` from {_table(target)} where ifnull(`company`, '') in ({values})))"
-			)
+			if _child_scoped_setup_info(target):
+				conditions.append(
+					f"({table}.`{doctype_field}` = {frappe.db.escape(target)} and exists ("
+					f"select 1 from {_table(target)} `hb_dl_c` where `hb_dl_c`.`name` = {table}.`{name_field}` "
+					f"and {_child_scope_condition_sql(target, '`hb_dl_c`', companies)}))"
+				)
+			else:
+				conditions.append(
+					f"({table}.`{doctype_field}` = {frappe.db.escape(target)} and {table}.`{name_field}` in "
+					f"(select `name` from {_table(target)} where ifnull(`company`, '') in ({values})))"
+				)
 		elif category == "restricted":
 			conditions.append(
 				f"({table}.`{doctype_field}` = {frappe.db.escape(target)} and exists ("
@@ -761,7 +837,7 @@ def _link_value_accessible_sql(
 		meta = frappe.get_meta(target)
 		if meta.get_field("module"):
 			table = _table(target)
-			blocked_modules = set(SELECTABLE_MODULE_SET)
+			blocked_modules = set(SELECTABLE_MODULE_SET) | set(NON_SELECTABLE_BUSINESS_MODULES)
 			return (
 				f"exists (select 1 from {table} `hb_ls_t` where `hb_ls_t`.`name` = {name_expr} "
 				f"and (ifnull(`hb_ls_t`.`module`, '') not in ({_sql_in(blocked_modules)}) "
@@ -772,6 +848,11 @@ def _link_value_accessible_sql(
 		supported = _supported_companies(target, companies)
 		if not supported:
 			return "1=0"
+		if _child_scoped_setup_info(target):
+			return (
+				f"exists (select 1 from {_table(target)} `hb_lc_t` where `hb_lc_t`.`name` = {name_expr} "
+				f"and {_child_scope_condition_sql(target, '`hb_lc_t`', supported)})"
+			)
 		return (
 			f"{name_expr} in (select `name` from {_table(target)} where "
 			f"ifnull(`company`, '') in ({_sql_in(supported)}))"
@@ -900,7 +981,7 @@ def _shared_module_condition_sql(doctype: str, enabled_modules: set[str]) -> str
 	if not meta.get_field("module"):
 		return None
 	table = _table(doctype)
-	blocked_modules = set(SELECTABLE_MODULE_SET)
+	blocked_modules = set(SELECTABLE_MODULE_SET) | set(NON_SELECTABLE_BUSINESS_MODULES)
 	blocked = _sql_in(blocked_modules)
 	enabled = _sql_in(enabled_modules)
 	return (
@@ -967,6 +1048,8 @@ def get_permission_query_conditions(user=None, doctype=None):
 		return f"`tabCompany`.`name` in ({_sql_in(allowed)})"
 
 	if category == "company":
+		if _child_scoped_setup_info(doctype):
+			return _child_scope_condition_sql(doctype, table, active_allowed)
 		return f"ifnull(`tab{doctype}`.`company`, '') in ({_sql_in(active_allowed)})"
 
 	if category == "restricted":
@@ -1075,6 +1158,19 @@ def _has_document_permission(doc, ptype: str | None, user: str) -> bool:
 		return False
 
 	if category == "company":
+		if _child_scoped_setup_info(doc.doctype):
+			companies = _doc_child_companies(doc)
+			if doc.is_new():
+				if not companies:
+					return doc.doctype == "Fiscal Year" and bool(allowed)
+				return companies.issubset(allowed) and bool(allowed)
+			if ptype in WRITE_PTYPES:
+				return (
+					bool(companies)
+					and companies.issubset(allowed)
+					and bool(_supported_companies(doc.doctype, allowed))
+				)
+			return not companies or bool(companies.intersection(allowed))
 		company = doc.get("company")
 		if not company:
 			# New unsaved direct docs get stamped during validate.
@@ -1518,6 +1614,41 @@ def assign_facility_admin(doc, method=None):
 		doc.flags.healthbuk_facility_admin_password = None
 
 
+def _validate_child_scoped_setup_doc(doc, allowed: set[str], user: str):
+	"""Validate Fiscal Year/Mode of Payment through their existing child tables."""
+	fieldname, _child_doctype = FACILITY_CHILD_SCOPED_SETUP_DOCTYPES[doc.doctype]
+	companies = _doc_child_companies(doc)
+	if doc.is_new():
+		if not companies:
+			if doc.doctype == "Fiscal Year":
+				company = get_default_company_for_user(user)
+				if not company or company not in allowed:
+					company = next(iter(sorted(allowed)), None)
+				if not company:
+					frappe.throw(
+						_("Select one of your facility's records."), frappe.PermissionError
+					)
+				doc.append(fieldname, {"company": company})
+				companies = {company}
+			else:
+				frappe.throw(_("Select one of your facility's records."), frappe.PermissionError)
+		elif not companies.issubset(allowed):
+			frappe.throw(_("Select one of your facility's records."), frappe.PermissionError)
+	else:
+		previous = doc.get_doc_before_save()
+		previous_companies = _doc_child_companies(previous) if previous else set()
+		if previous and not previous_companies:
+			frappe.throw(
+				_("Platform setup records are managed by the HealthBuk superadmin."),
+				frappe.PermissionError,
+			)
+		if previous and not previous_companies.issubset(allowed):
+			frappe.throw(_("You do not have access to this facility."), frappe.PermissionError)
+		if not companies or not companies.issubset(allowed):
+			frappe.throw(_("Select one of your facility's records."), frappe.PermissionError)
+	_validate_links(doc, allowed)
+
+
 def validate_document_policy(doc, method=None):
 	if _should_skip_policy(doc):
 		return
@@ -1677,6 +1808,9 @@ def validate_document_policy(doc, method=None):
 	if category == "company":
 		if not _supported_companies(doc.doctype, allowed):
 			frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
+		if _child_scoped_setup_info(doc.doctype):
+			_validate_child_scoped_setup_doc(doc, allowed, user)
+			return
 		if doc.is_new():
 			company = doc.get("company") or get_default_company_for_user(user)
 			if not company or company not in allowed:
@@ -2056,6 +2190,14 @@ def _form_doc_targets(form: dict) -> list[tuple[str, str | None]]:
 	return targets
 
 
+def _page_allowed_for_user(name: str, user: str) -> bool:
+	if not name or name in PLATFORM_ONLY_PAGES:
+		return False
+	if not user or user == "Guest" or is_platform_admin(user):
+		return True
+	return facility_supports_item("page", name, modules=get_user_enabled_modules(user))
+
+
 def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, name_is_meta: bool = False):
 	if not doctype:
 		return
@@ -2074,6 +2216,11 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 	if category == "platform":
 		frappe.throw(
 			_("This system record is managed by the HealthBuk superadmin."),
+			frappe.PermissionError,
+		)
+	if doctype == "Page" and name and not _page_allowed_for_user(name, user):
+		frappe.throw(
+			_("You do not have access to this page."),
 			frappe.PermissionError,
 		)
 	allowed = get_allowed_companies(user) or set()
@@ -2174,6 +2321,8 @@ CLIENT_METHODS = {
 
 
 def _guard_report_request(ptype: str, method_path: str, user: str):
+	if not user or user == "Guest" or is_platform_admin(user):
+		return
 	form = getattr(frappe.local, "form_dict", None) or {}
 	report_name = form.get("report_name")
 	if not report_name:
@@ -2211,6 +2360,15 @@ def _guard_client_method(method_path: str, user: str, http_method: str = "GET"):
 		ptype = "read" if http_method == "GET" else "write"
 		if dt:
 			_guard_doctype_request(ptype, dt, dn)
+		return
+
+	if method_path in ("getpage", "frappe.desk.desk_page.getpage"):
+		page_name = form.get("name") or form.get("page_name")
+		if page_name and not _page_allowed_for_user(page_name, user):
+			frappe.throw(
+				_("You do not have access to this page."),
+				frappe.PermissionError,
+			)
 		return
 
 	if method_path in ("upload_file", "frappe.core.doctype.file.file.upload_file"):
@@ -2553,18 +2711,8 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 				hidden_slugs = {
 					m.lower().replace(" ", "-") for m in (set(SELECTABLE_MODULES) - enabled_modules)
 				} | {
-					"crm",
-					"edi",
-					"integrations",
-					"maintenance",
-					"printing",
-					"setup",
-					"subcontracting",
-					"support",
-					"system",
-					"telephony",
-					"users",
-				}
+					m.lower().replace(" ", "-") for m in NON_SELECTABLE_BUSINESS_MODULES
+				} | {"printing", "setup", "system", "users"}
 				app["module_icons"] = [
 					icon
 					for icon in module_icons
@@ -2640,7 +2788,9 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 	pages = bootinfo.get("page_info")
 	if isinstance(pages, dict) and pages:
 		for name in list(pages.keys()):
-			if name in PLATFORM_ONLY_PAGES:
+			if name in PLATFORM_ONLY_PAGES or not _module_item_allowed(
+				"page", name, enabled_modules
+			):
 				pages.pop(name, None)
 
 	dashboards = bootinfo.get("dashboards")
@@ -2662,16 +2812,7 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 	module_app = bootinfo.get("module_app")
 	if isinstance(module_app, dict):
 		for module in list(module_app.keys()):
-			if module in {
-				"CRM",
-				"EDI",
-				"ERPNext Integrations",
-				"Integrations",
-				"Maintenance",
-				"Subcontracting",
-				"Support",
-				"Telephony",
-			}:
+			if module in NON_SELECTABLE_BUSINESS_MODULES:
 				module_app.pop(module, None)
 			elif module in SELECTABLE_MODULE_SET and module not in enabled_modules:
 				module_app.pop(module, None)
@@ -2776,6 +2917,8 @@ def _sidebar_shell_allowed(user, shell: str, entry: dict, enabled_modules: set[s
 			module = None
 	if module in SELECTABLE_MODULE_SET:
 		return module in enabled_modules
+	if module in NON_SELECTABLE_BUSINESS_MODULES:
+		return False
 	if shell in FACILITY_ADMIN_ALLOWED_SHELLS:
 		return is_facility_admin(user)
 	return False
@@ -2904,7 +3047,9 @@ def _boot_workspace_allowed(
 		owners.add(module)
 	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
 		return bool(owners.intersection(enabled_modules))
-	return workspace_name == "Home"
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
+	return workspace_name in {"Home"}
 
 
 def _workspace_page_allowed(user, page: dict, enabled_modules: set[str], allowed: set[str]) -> bool:
@@ -2917,7 +3062,9 @@ def _workspace_page_allowed(user, page: dict, enabled_modules: set[str], allowed
 		return bool(owners.intersection(enabled_modules)) and _boot_item_allowed(
 			page, enabled_modules, allowed, user=user
 		)
-	return name == "Home"
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
+	return base_module_item_allowed("workspace", name)
 
 
 def _workspace_module_enabled(module: str | None, enabled_modules: set[str]) -> bool:

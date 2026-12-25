@@ -10,7 +10,7 @@ Use this decision tree for every new upstream DocType, field, menu item, report,
    → add to `PLATFORM_ONLY_DOCTYPES` if read/write must be denied; hide from menus. If a platform settings DocType is needed read-only by facility forms, keep it shared read-only and only hide it from menus.
 3. **Facility direct owned?**
    Has a `company` Link to Company and is business/operational data belonging to one facility.
-   → add to `FACILITY_DIRECT_DOCTYPES`; ensure `company` stamping/query/link validation; decide whether Facility Admin can manage it. Business DocTypes get no Custom DocPerm rows (standard ERPNext DocPerm + module roles); only facility-owned/admin Setup records go in `FACILITY_ADMIN_SETUP_DOCTYPES` / `_desired_custom_permissions`.
+   → add to `FACILITY_DIRECT_DOCTYPES`; ensure `company` stamping/query/link validation; decide whether Facility Admin can manage it. Business DocTypes get no Custom DocPerm rows (standard ERPNext DocPerm + module roles); only facility-owned/admin Setup records go in `FACILITY_ADMIN_SETUP_DOCTYPES` / `_desired_custom_permissions`. If the DocType already has a per-company child table instead of a single `company` link (like `Fiscal Year` and `Mode of Payment`), scope it through `FACILITY_CHILD_SCOPED_SETUP_DOCTYPES` and the child-table checks rather than adding a redundant field.
    Special exceptions: per prior decisions `Authorization Rule`, `Email Digest`, `Transaction Deletion Record`, Organization setup (`Branch`, `Department`, `Designation`, `Holiday List`) are facility-admin managed; platform/system exceptions go to step 2.
 4. **Restricted master?**
    Shared master pattern like Item/Customer/Supplier/Price List with Company Restriction.
@@ -30,8 +30,8 @@ Use this decision tree for every new upstream DocType, field, menu item, report,
    Comments, files, versions, communications, notifications, workflow actions,ToDos, etc.
    → `FACILITY_REFERENCE_DOCTYPES`, update reference field pairs if new field names.
 10. **Shared read-only reference/setup?**
-    Global references/settings not owned by a facility (Role, UOM, Country, Currency, Tax Category, Item Group, Customer Group, Supplier Group, Territory, Payment Terms, Mode of Payment, etc.).
-    → `SHARED_PLATFORM_DOCTYPES`; read-only for facilities. Platform-only Setup items go in `PLATFORM_ONLY_SETUP_DOCTYPES` (hidden from facility menus); facility-owned Setup items go in `FACILITY_OWNED_SETUP_DOCTYPES` + `FACILITY_DIRECT_DOCTYPES` and get a `company` field via `ensure_facility_owned_setup_fields()`.
+    Global references/settings not owned by a facility (Role, UOM, Country, Currency, Tax Category, Item Group, Customer Group, Supplier Group, Territory, Payment Terms, etc.).
+    → `SHARED_PLATFORM_DOCTYPES`; read-only for facilities. Platform-only Setup items go in `PLATFORM_ONLY_SETUP_DOCTYPES` (hidden from facility menus); facility-owned Setup items go in `FACILITY_OWNED_SETUP_DOCTYPES` + `FACILITY_DIRECT_DOCTYPES` and either get a `company` field via `ensure_facility_owned_setup_fields()` or use `FACILITY_CHILD_SCOPED_SETUP_DOCTYPES` when they already have per-company child rows.
 11. **Anything else**:
     fail closed. Do not leave unclassified; `test_every_installed_doctype_is_classified` must pass.
 
@@ -46,7 +46,7 @@ Use this decision tree for every new upstream DocType, field, menu item, report,
 Default for facility roles: **hidden until explicitly approved**.
 
 - Add facility-admin setup item only if it belongs to facility-owned management → update `FACILITY_ADMIN_SIDEBAR_ALLOW` and permissions/tests.
-- Add business module item → ensure module is one of the 8 in `SELECTABLE_MODULES` (and in `MODULE_STANDARD_ROLES`) / `SUPPORT_DOCTYPES_BY_MODULE` if needed; generic D1 filters handle read permission, the verified shared ownership map (`SHARED_ITEM_MODULES`, covering cross-module pages and reports) and enabled modules. The module gate was removed in `fix/healthbuk-module-access` in favour of full ERPNext behavior for enabled modules: do not reintroduce broad business module blocking or business Custom DocPerm overrides.
+- Add business module item → ensure module is one of the 8 in `SELECTABLE_MODULES` (and in `MODULE_STANDARD_ROLES`) / `SUPPORT_DOCTYPES_BY_MODULE` if needed; generic D1 filters handle read permission, the verified shared ownership map (`SHARED_ITEM_MODULES`, covering cross-module pages and reports) and enabled modules. Enabled selectable modules get full ERPNext behavior; legacy non-selectable business modules are explicitly blocked through `NON_SELECTABLE_BUSINESS_MODULES`, with support-list masters staying readable. Do not reintroduce business Custom DocPerm overrides.
 - Add platform/system/global setup item → hide from facility roles; if platform-only, add to `PLATFORM_ONLY_DOCTYPES`/`PLATFORM_ONLY_PAGES`.
 - New Workspace page:
   - selectable business module: gated by enabled modules
@@ -54,7 +54,8 @@ Default for facility roles: **hidden until explicitly approved**.
   - filter workspace content blocks (number cards/charts/shortcuts/quick lists/onboarding) so platform/global data does not leak.
 - New Report:
   - selectable module enabled → visible if ref DocType allowed
-  - non-selectable/platform report → hidden for facility roles
+  - base-module report (Core/System/Users/Build/Custom/etc., no selectable owner) → hidden/blocked by URL/API unless explicitly added to `BASE_MODULE_ALLOWED_REPORTS`
+  - non-selectable legacy business module report (CRM/Support/Subcontracting/etc.) → blocked by URL/API
   - add to tests if risk of platform data exposure.
 - New Page link/route: add to `PLATFORM_ONLY_PAGES` if platform configuration/editor/wizard/backup style.
 - New Number Card/Chart: verify module is facility-enabled and query respects tenancy; otherwise filter out for facility roles.

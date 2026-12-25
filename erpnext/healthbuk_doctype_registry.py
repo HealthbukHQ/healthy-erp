@@ -135,6 +135,8 @@ FACILITY_DIRECT_DOCTYPES = {
 	'Cheque Print Template',
 	'Finance Book',
 	'Payment Terms Template',
+	'Fiscal Year',
+	'Mode of Payment',
 }
 
 # Masters restricted per facility through Company Restriction.
@@ -355,7 +357,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Employee Group',
 	'Error Log',
 	'File Blob',
-	'Fiscal Year',
 	'Financial Report Template',
 	'Flow Agent',
 	'Flow Agent Memory',
@@ -411,7 +412,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Module Def',
 	'Module Onboarding',
 	'Module Profile',
-	'Mode of Payment',
 	'Monthly Distribution',
 	'Navbar Settings',
 	'Network Printer Settings',
@@ -590,11 +590,20 @@ FACILITY_OWNED_SETUP_DOCTYPES = frozenset(
 		"Cost Center",
 		"Dunning Type",
 		"Finance Book",
+		"Fiscal Year",
 		"Journal Entry Template",
 		"Lower Deduction Certificate",
+		"Mode of Payment",
 		"Payment Terms Template",
 	}
 )
+
+# These facility-owned setup DocTypes have no single `company` link. Their
+# scope comes from the existing per-company child table (field, child DocType).
+FACILITY_CHILD_SCOPED_SETUP_DOCTYPES = {
+	"Fiscal Year": ("companies", "Fiscal Year Company"),
+	"Mode of Payment": ("accounts", "Mode of Payment Account"),
+}
 
 # Organization/setup records Facility Admin manages without ERPNext business roles.
 FACILITY_ADMIN_SETUP_DOCTYPES = FACILITY_OWNED_SETUP_DOCTYPES | frozenset(
