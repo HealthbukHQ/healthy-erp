@@ -19,4 +19,6 @@ if [ ! -f "$FRAPPE_DOCKER/pwd.yml" ]; then
 fi
 
 exec docker compose --project-directory "$FRAPPE_DOCKER" --env-file "$DEPLOY/.env" \
-    -f "$FRAPPE_DOCKER/pwd.yml" -f "$DEPLOY/compose.local.yml" "$@"
+    -f "$FRAPPE_DOCKER/pwd.yml" -f "$DEPLOY/compose.local.yml" \
+    -f "$FRAPPE_DOCKER/overrides/compose.postgres.yaml" \
+    -f "$DEPLOY/compose.postgres.yml" "$@"
