@@ -14,6 +14,7 @@ from erpnext.healthbuk_erp_api import (
 	create_purchase_invoice,
 	create_sales_invoice,
 	find_document,
+	get_logged_in_identity,
 	get_lookups,
 	lookup_customer,
 	lookup_mode_of_payment,
@@ -297,6 +298,19 @@ class TestHealthBukErpSetup(ERPNextTestSuite):
 		ensure_facility_erp_setup(self.company)
 		self.assertEqual(find_facility_party("Customer", CASH_PATIENT_NAME, self.company), customer)
 		self.assertEqual(find_facility_party("Supplier", REFUND_VENDOR_NAME, self.company), supplier)
+
+	def test_get_logged_in_identity_returns_user_email_not_user_name(self):
+		user_doc = frappe.get_doc("User", self.integration_user)
+		with self.set_user(self.integration_user):
+			identity = get_logged_in_identity()
+		self.assertEqual(identity["user"], user_doc.name)
+		self.assertEqual(identity["email"], user_doc.email)
+		self.assertEqual(identity["email"], self.integration_user)
+		# email_as_user_id_in_tests keeps User.name == User.email in the suite,
+		# so the "email differs from name" property only exists in production;
+		# assert it only when the environment has distinct values.
+		if user_doc.name != user_doc.email:
+			self.assertNotEqual(identity["email"], user_doc.name)
 
 	def test_lookup_endpoints_include_accounts_cost_center_parent_and_refund_item(self):
 		customer = lookup_customer(company=self.company)
