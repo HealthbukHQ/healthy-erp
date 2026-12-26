@@ -81,6 +81,7 @@ Preserve:
 - setup wizard cloud promotion to `HealthBuk Superadmin` + `System Manager`
 - Company creation can assign a facility admin with roles, company permission, default company, and optional password; password is consumed and not retained on Company
 - `scoped facility admins` cannot change platform flag, company name/abbr, group/parent, module list, or admin assignment fields
+- the facility integration account is a system-created `Facility User` (plus standard module user roles within `FACILITY_ROLE_CEILING`) with a `Company` User Permission for its facility; it must never receive `Facility Admin`, `System Manager`, `Administrator`, or `HealthBuk Superadmin`, and only the superadmin can enable/disable it, change its email, or rotate its API keys
 
 ## 6. Restricted masters
 
@@ -116,7 +117,7 @@ Preserve:
 Preserve the ownership policy:
 
 ### Facility Admin facility-owned setup
-- `Company`
+- `Company` (includes the read-only `HealthBuk Integration` section for Facility Admin; only the superadmin can change integration settings or keys, and Facility User cannot see the section)
 - `User`
 - `User Permission`
 - `Branch`
@@ -207,10 +208,11 @@ Preserve on `Company`:
 - `facility_admin_name`, `facility_admin_email`, `facility_admin_password` (custom fields in `company.json`)
 - `validate_single_facility` and `validate_facility_modules`
 - protected fields for non-platform edits
-- `company.js` read-only module/admin fields when `frappe.boot.healthbuk_can_manage_modules === false`
+- `integration_enabled`, `integration_email`, `integration_user`, `integration_public_key`, `integration_secret_key` (custom fields in `company.json`), managed by `erpnext/healthbuk_integration.py`; there is no integration password. Only the superadmin can change integration fields. The encrypted `integration_secret_key` copy is the intentional exception to the consumed-password rule: it is kept so the facility admin can copy the connection details to HealthBuk apps, and the plaintext is fetched only through the whitelisted `get_integration_credentials` method. Turning integration off disables the user, clears its API keys, and clears the stored public/secret copies without deleting the user.
+- `company.js` read-only module/admin/integration fields when `frappe.boot.healthbuk_can_manage_modules === false`; facility admin sees integration details read-only with copy actions, while superadmin gets the Yes/No radio (shown as radio buttons), email override and Rotate Keys action
 - `company.js` facility form scripts syntax must remain valid (`node --check`)
 - cloud setup wizard forcing HealthBuk/HB; platform flag set during cloud install
-- Company `on_update` clears bootinfo cache, seeds designations, assigns admin
+- Company `on_update` clears bootinfo cache, seeds designations, assigns admin, syncs module roles, and syncs the integration account
 
 ## 12. Install script and migrations invariants
 

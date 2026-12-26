@@ -314,7 +314,10 @@ doc_events = {
 		"validate": "erpnext.stock.doctype.company_restriction.company_restriction.validate_allowed_companies",
 	},
 	"User": {
-		"validate": "erpnext.setup.doctype.employee.employee.validate_employee_role",
+		"validate": [
+			"erpnext.setup.doctype.employee.employee.validate_employee_role",
+			"erpnext.healthbuk_integration.validate_integration_user_roles_on_save",
+		],
 		"after_insert": "erpnext.healthbuk_tenancy.after_insert_user_policy",
 		"on_update": [
 			"erpnext.portal.utils.set_default_role",
@@ -362,12 +365,14 @@ doc_events = {
 		"on_trash": "erpnext.regional.check_deletion_permission",
 	},
 	"Company": {
+		"validate": "erpnext.healthbuk_integration.validate_company_integration",
 		"after_rename": "erpnext.regional.rename_vat_settings",
 		"on_update": [
 			"erpnext.healthbuk_tenancy.clear_company_caches",
 			"erpnext.healthbuk_tenancy.seed_facility_designations",
 			"erpnext.healthbuk_tenancy.assign_facility_admin",
 			"erpnext.healthbuk_tenancy.sync_company_module_roles",
+			"erpnext.healthbuk_integration.sync_company_integration",
 		],
 	},
 	"Address": {

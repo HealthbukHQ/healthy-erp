@@ -19,6 +19,12 @@
   "facility_admin_name",
   "facility_admin_email",
   "facility_admin_password",
+  "section_break_healthbuk_integration",
+  "integration_enabled",
+  "integration_email",
+  "integration_user",
+  "integration_public_key",
+  "integration_secret_key",
   "default_currency",
   "country",
   "is_group",
@@ -228,6 +234,55 @@
    "fieldtype": "Password",
    "label": "Admin Password",
    "no_copy": 1
+  },
+  {
+   "collapsible": 1,
+   "description": "Create a dedicated integration account with API keys so HealthBuk apps can connect to this facility. Facility admins can view and copy the keys but cannot change them.",
+   "fieldname": "section_break_healthbuk_integration",
+   "fieldtype": "Section Break",
+   "label": "HealthBuk Integration"
+  },
+  {
+   "default": "No",
+   "description": "Enable a dedicated integration user with API keys for HealthBuk apps. Switching this off disables the integration user and clears its keys.",
+   "fieldname": "integration_enabled",
+   "fieldtype": "Select",
+   "label": "Integration Account",
+   "options": "No\nYes"
+  },
+  {
+   "depends_on": "eval:doc.integration_enabled=='Yes'",
+   "description": "Email of the integration user. Leave blank to generate it from the facility name.",
+   "fieldname": "integration_email",
+   "fieldtype": "Data",
+   "label": "Integration Email",
+   "options": "Email"
+  },
+  {
+   "depends_on": "eval:doc.integration_enabled=='Yes'",
+   "fieldname": "integration_user",
+   "fieldtype": "Link",
+   "label": "Integration User",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.integration_enabled=='Yes'",
+   "fieldname": "integration_public_key",
+   "fieldtype": "Data",
+   "label": "Integration Public Key",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.integration_enabled=='Yes'",
+   "description": "Encrypted copy of the integration API secret for copying to HealthBuk apps. The superadmin can rotate it; it is never shown as a normal form field.",
+   "fieldname": "integration_secret_key",
+   "fieldtype": "Password",
+   "label": "Integration Secret Key",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "bold": 1,

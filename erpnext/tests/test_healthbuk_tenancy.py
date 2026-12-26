@@ -1484,3 +1484,484 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			_guard_doctype_request("read", "Customer")
 			with self.assertRaises(frappe.PermissionError):
 				_guard_doctype_request("read", "Account")
+
+	# ------------------------------------------------------------------
+	# Facility integration account
+	# ------------------------------------------------------------------
+
+	def _integration_superadmin(self):
+		return self._make_user(
+			"_hb_integration_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+
+	def _create_integration_company(self, name, abbr, enabled="Yes", email=None):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": name,
+				"abbr": abbr,
+				"default_currency": "GHS",
+				"country": "Ghana",
+				"chart_of_accounts": "Standard",
+				"create_chart_of_accounts_based_on": "Standard Template",
+				"enabled_modules": [{"module_name": "Accounts"}],
+				"integration_enabled": enabled,
+				"integration_email": email,
+			}
+		)
+		doc.insert(ignore_permissions=True)
+		return frappe.get_doc("Company", doc.name)
+
+	def _enable_arena_integration(self, email=None):
+		doc = frappe.get_doc("Company", ARENA)
+		doc.integration_enabled = "Yes"
+		if email:
+			doc.integration_email = email
+		doc.save(ignore_permissions=True)
+		return frappe.get_doc("Company", ARENA)
+
+	def _integration_secret(self, user, company=ARENA):
+		from frappe.utils.password import get_decrypted_password
+
+		user_secret = get_decrypted_password(
+			"User", user, "api_secret", raise_exception=False
+		)
+		company_secret = get_decrypted_password(
+			"Company", company, "integration_secret_key", raise_exception=False
+		)
+		return user_secret, company_secret
+
+	def _authenticate_api_key(self, api_key, api_secret):
+		from frappe.auth import validate_api_key_secret
+
+		old_login_manager = getattr(frappe.local, "login_manager", None)
+		old_user = frappe.session.user
+		try:
+			frappe.local.login_manager = SimpleNamespace(user="Guest")
+			validate_api_key_secret(api_key, api_secret)
+			return frappe.session.user
+		finally:
+			frappe.local.login_manager = old_login_manager
+			frappe.set_user(old_user)
+
+	def test_superadmin_creates_facility_with_integration_account(self):
+		from erpnext.healthbuk_tenancy import FACILITY_ROLE_CEILING, FORBIDDEN_FACILITY_ROLES
+		from frappe.utils.password import get_decrypted_password
+
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			company = self._create_integration_company(
+				"Alpha Integration Facility", "AIF"
+			)
+			self.assertEqual(company.integration_enabled, "Yes")
+			self.assertEqual(
+				company.integration_email, "alpha-integration@healthbuk.com"
+			)
+			user = company.integration_user
+			self.assertEqual(user, company.integration_email)
+			self.assertTrue(frappe.db.exists("User", user))
+			self.assertEqual(frappe.db.get_value("User", user, "enabled"), 1)
+			self.assertEqual(frappe.db.get_value("User", user, "first_name"), company.company_name)
+
+			roles = set(
+				frappe.get_all(
+					"Has Role",
+					filters={"parent": user, "parenttype": "User"},
+					pluck="role",
+					ignore_permissions=True,
+				)
+			)
+			self.assertIn(FACILITY_USER_ROLE, roles)
+			self.assertIn("Accounts User", roles)
+			self.assertFalse(roles.intersection(FORBIDDEN_FACILITY_ROLES))
+			self.assertTrue(roles.issubset(FACILITY_ROLE_CEILING))
+			self.assertNotIn(FACILITY_ADMIN_ROLE, roles)
+
+			permissions = frappe.get_all(
+				"User Permission",
+				filters={"user": user, "allow": "Company"},
+				fields=["for_value", "is_default"],
+				ignore_permissions=True,
+			)
+			self.assertEqual(len(permissions), 1)
+			self.assertEqual(permissions[0].for_value, company.name)
+			self.assertEqual(permissions[0].is_default, 1)
+
+			self.assertTrue(company.integration_public_key)
+			self.assertEqual(
+				frappe.db.get_value("User", user, "api_key"),
+				company.integration_public_key,
+			)
+			user_secret, company_secret = self._integration_secret(user, company.name)
+			self.assertTrue(user_secret)
+			self.assertEqual(user_secret, company_secret)
+			self.assertEqual(
+				frappe.db.get_value(
+					"Company", company.name, "integration_secret_key"
+				),
+				"*" * len(company_secret),
+			)
+			self.assertFalse(
+				frappe.get_meta("Company").get_field("integration_password")
+			)
+			self.assertIsNone(get_decrypted_password(
+				"Company", company.name, "integration_password", raise_exception=False
+			))
+
+	def test_superadmin_creates_facility_with_integration_off_by_default(self):
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			company = self._create_integration_company(
+				"Beta Integration Facility", "BIF", enabled="No"
+			)
+			self.assertEqual(company.integration_enabled, "No")
+			self.assertFalse(company.integration_email)
+			self.assertFalse(company.integration_user)
+			self.assertFalse(company.integration_public_key)
+			self.assertFalse(company.integration_secret_key)
+			self.assertFalse(
+				frappe.db.exists("User", "beta-integration@healthbuk.com")
+			)
+
+	def test_integration_email_generation_and_collision(self):
+		from erpnext.healthbuk_integration import generate_integration_email
+
+		self.assertEqual(
+			generate_integration_email("Qwerty Clinic"),
+			"qwerty-integration@healthbuk.com",
+		)
+		self.assertEqual(
+			generate_integration_email("  St. Mary's Clinic "),
+			"st-integration@healthbuk.com",
+		)
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			self._make_user("qwerty-integration@healthbuk.com", [FACILITY_USER_ROLE])
+			self.assertEqual(
+				generate_integration_email("Qwerty Clinic"),
+				"qwerty-integration2@healthbuk.com",
+			)
+
+	def test_superadmin_can_override_integration_email(self):
+		superadmin = self._integration_superadmin()
+		custom_email = "arena-custom-integration@healthbuk.com"
+		with self.set_user(superadmin):
+			company = self._enable_arena_integration(email=custom_email)
+			self.assertEqual(company.integration_email, custom_email)
+			self.assertEqual(company.integration_user, custom_email)
+			self.assertTrue(frappe.db.exists("User", custom_email))
+			self.assertTrue(company.integration_public_key)
+			self.assertTrue(self._integration_secret(custom_email, ARENA)[1])
+
+	def test_disabling_and_re_enabling_integration_rotates_keys(self):
+		from frappe.utils.password import get_decrypted_password
+
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			company = self._enable_arena_integration()
+			user = company.integration_user
+			old_key = company.integration_public_key
+			old_secret = get_decrypted_password(
+				"Company", ARENA, "integration_secret_key", raise_exception=False
+			)
+
+			doc = frappe.get_doc("Company", ARENA)
+			doc.integration_enabled = "No"
+			doc.save(ignore_permissions=True)
+			disabled = frappe.get_doc("Company", ARENA)
+			self.assertEqual(disabled.integration_enabled, "No")
+			self.assertEqual(disabled.integration_user, user)
+			self.assertFalse(disabled.integration_public_key)
+			self.assertFalse(disabled.integration_secret_key)
+			self.assertTrue(frappe.db.exists("User", user))
+			self.assertEqual(frappe.db.get_value("User", user, "enabled"), 0)
+			self.assertFalse(frappe.db.get_value("User", user, "api_key"))
+			self.assertFalse(
+				get_decrypted_password(
+					"User", user, "api_secret", raise_exception=False
+				)
+			)
+			self.assertFalse(
+				get_decrypted_password(
+					"Company", ARENA, "integration_secret_key", raise_exception=False
+				)
+			)
+
+			doc = frappe.get_doc("Company", ARENA)
+			doc.integration_enabled = "Yes"
+			doc.save(ignore_permissions=True)
+			re_enabled = frappe.get_doc("Company", ARENA)
+			self.assertEqual(re_enabled.integration_user, user)
+			self.assertEqual(frappe.db.get_value("User", user, "enabled"), 1)
+			self.assertNotEqual(re_enabled.integration_public_key, old_key)
+			new_secret = get_decrypted_password(
+				"Company", ARENA, "integration_secret_key", raise_exception=False
+			)
+			self.assertTrue(new_secret)
+			self.assertNotEqual(new_secret, old_secret)
+			user_secret, company_secret = self._integration_secret(user, ARENA)
+			self.assertEqual(user_secret, new_secret)
+			self.assertEqual(company_secret, new_secret)
+			self.assertEqual(
+				frappe.db.get_value("User", user, "api_key"),
+				re_enabled.integration_public_key,
+			)
+
+	def test_rotate_integration_credentials_without_saving_form(self):
+		from erpnext.healthbuk_integration import rotate_integration_credentials
+		from frappe.utils.password import get_decrypted_password
+
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			company = self._enable_arena_integration()
+			user = company.integration_user
+			old_key = company.integration_public_key
+			old_secret = get_decrypted_password(
+				"Company", ARENA, "integration_secret_key", raise_exception=False
+			)
+			modified_before = frappe.db.get_value("Company", ARENA, "modified")
+
+			result = rotate_integration_credentials(company=ARENA)
+			self.assertNotEqual(result["api_key"], old_key)
+			self.assertNotEqual(result["api_secret"], old_secret)
+
+			rotated = frappe.get_doc("Company", ARENA)
+			self.assertEqual(rotated.integration_public_key, result["api_key"])
+			self.assertEqual(
+				frappe.db.get_value("Company", ARENA, "modified"), modified_before
+			)
+			self.assertEqual(
+				frappe.db.get_value("User", user, "api_key"), result["api_key"]
+			)
+			user_secret, company_secret = self._integration_secret(user, ARENA)
+			self.assertEqual(user_secret, result["api_secret"])
+			self.assertEqual(company_secret, result["api_secret"])
+
+			from frappe.auth import validate_api_key_secret
+
+			with self.assertRaises(frappe.AuthenticationError):
+				validate_api_key_secret(old_key, old_secret)
+
+			old_user = frappe.session.user
+			try:
+				authed_user = self._authenticate_api_key(
+					result["api_key"], result["api_secret"]
+				)
+			finally:
+				frappe.set_user(old_user)
+			self.assertEqual(authed_user, user)
+
+	def test_email_change_renames_integration_user(self):
+		superadmin = self._integration_superadmin()
+		new_email = "renamed-arena-integration@healthbuk.com"
+		with self.set_user(superadmin):
+			company = self._enable_arena_integration()
+			old_user = company.integration_user
+			old_creation = frappe.db.get_value("User", old_user, "creation")
+			old_roles = set(
+				frappe.get_all(
+					"Has Role",
+					filters={"parent": old_user, "parenttype": "User"},
+					pluck="role",
+					ignore_permissions=True,
+				)
+			)
+			public_key = company.integration_public_key
+			old_secret = self._integration_secret(old_user, ARENA)[0]
+
+			doc = frappe.get_doc("Company", ARENA)
+			doc.integration_email = new_email
+			doc.save(ignore_permissions=True)
+			renamed = frappe.get_doc("Company", ARENA)
+			self.assertFalse(frappe.db.exists("User", old_user))
+			self.assertTrue(frappe.db.exists("User", new_email))
+			self.assertEqual(renamed.integration_user, new_email)
+			self.assertEqual(renamed.integration_email, new_email)
+			self.assertEqual(
+				frappe.db.get_value("User", new_email, "creation"), old_creation
+			)
+			new_roles = set(
+				frappe.get_all(
+					"Has Role",
+					filters={"parent": new_email, "parenttype": "User"},
+					pluck="role",
+					ignore_permissions=True,
+				)
+			)
+			self.assertEqual(new_roles, old_roles)
+			permissions = frappe.get_all(
+				"User Permission",
+				filters={"user": new_email, "allow": "Company"},
+				pluck="for_value",
+				ignore_permissions=True,
+			)
+			self.assertEqual(permissions, [ARENA])
+			self.assertEqual(renamed.integration_public_key, public_key)
+			self.assertEqual(
+				self._integration_secret(new_email, ARENA)[0], old_secret
+			)
+
+			taken_email = "_hb_taken_integration@example.com"
+			self._make_user(taken_email, [FACILITY_USER_ROLE])
+			doc = frappe.get_doc("Company", ARENA)
+			doc.integration_email = taken_email
+			with self.assertRaises(frappe.ValidationError):
+				doc.save(ignore_permissions=True)
+			self.assertTrue(frappe.db.exists("User", new_email))
+
+	def test_facility_admin_integration_access_is_read_only_and_scoped(self):
+		from erpnext.healthbuk_integration import (
+			get_integration_credentials,
+			rotate_integration_credentials,
+		)
+
+		superadmin = self._integration_superadmin()
+		facility_admin = self._make_user(
+			"_hb_integration_facility_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		facility_user = self._make_user(
+			"_hb_integration_facility_user@example.com",
+			[FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		with self.set_user(superadmin):
+			company = self._enable_arena_integration(
+				email="facility-copy-integration@healthbuk.com"
+			)
+			user = company.integration_user
+			user_secret, company_secret = self._integration_secret(user, ARENA)
+
+		with self.set_user(facility_admin):
+			credentials = get_integration_credentials(company=ARENA)
+			self.assertEqual(credentials["integration_email"], company.integration_email)
+			self.assertEqual(credentials["integration_user"], user)
+			self.assertEqual(
+				credentials["integration_public_key"], company.integration_public_key
+			)
+			self.assertEqual(credentials["integration_secret_key"], company_secret)
+			self.assertEqual(company_secret, user_secret)
+
+			with self.assertRaises(frappe.PermissionError):
+				get_integration_credentials(company=PLATFORM)
+			with self.assertRaises(frappe.PermissionError):
+				rotate_integration_credentials(company=ARENA)
+
+			mutations = {
+				"integration_enabled": "No",
+				"integration_email": "tampered-integration@healthbuk.com",
+				"integration_user": "Administrator",
+				"integration_public_key": "tampered-public-key",
+				"integration_secret_key": "tampered-secret-key",
+			}
+			for fieldname, value in mutations.items():
+				doc = frappe.get_doc("Company", ARENA)
+				doc.set(fieldname, value)
+				with self.assertRaises(frappe.PermissionError, msg=fieldname):
+					doc.save(ignore_permissions=True)
+
+			# Ordinary facility saves still work and preserve server-managed fields.
+			doc = frappe.get_doc("Company", ARENA)
+			doc.save()
+			self.assertEqual(
+				frappe.db.get_value("Company", ARENA, "integration_user"), user
+			)
+
+			# Facility admins cannot edit the integration user either.
+			user_doc = frappe.get_doc("User", user)
+			user_doc.enabled = 0
+			with self.assertRaises(frappe.PermissionError):
+				user_doc.save(ignore_permissions=True)
+
+		with self.set_user(facility_user):
+			with self.assertRaises(frappe.PermissionError):
+				get_integration_credentials(company=ARENA)
+
+		with self.set_user(user):
+			with self.assertRaises(frappe.PermissionError):
+				get_integration_credentials(company=ARENA)
+
+	def test_integration_user_is_scoped_to_its_facility_via_api_keys(self):
+		from erpnext.healthbuk_tenancy import _has_document_permission
+
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			company = self._enable_arena_integration(
+				email="scoped-integration@healthbuk.com"
+			)
+			user = company.integration_user
+			api_key = company.integration_public_key
+			api_secret = self._integration_secret(user, ARENA)[0]
+
+		authed_user = self._authenticate_api_key(api_key, api_secret)
+		self.assertEqual(authed_user, user)
+		arena_invoice = frappe._dict(
+			doctype="Sales Invoice", name="_Test Integration Arena SI", company=ARENA
+		)
+		other_invoice = frappe._dict(
+			doctype="Sales Invoice", name="_Test Integration Other SI", company=PLATFORM
+		)
+		with self.set_user(authed_user):
+			self.assertEqual(get_allowed_companies(authed_user), {ARENA})
+			self.assertTrue(
+				_has_document_permission(arena_invoice, "read", authed_user)
+			)
+			self.assertFalse(
+				_has_document_permission(other_invoice, "read", authed_user)
+			)
+			self.assertNotEqual(
+				get_permission_query_conditions(authed_user, "Sales Invoice"), "1=0"
+			)
+
+	def test_integration_user_cannot_receive_platform_roles(self):
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			company = self._enable_arena_integration()
+			user = company.integration_user
+			for role in (
+				"System Manager",
+				SUPERADMIN_ROLE,
+				FACILITY_ADMIN_ROLE,
+				"Administrator",
+			):
+				if not frappe.db.exists("Role", role):
+					continue
+				user_doc = frappe.get_doc("User", user)
+				user_doc.append("roles", {"role": role})
+				with self.assertRaises(frappe.PermissionError, msg=role):
+					user_doc.save(ignore_permissions=True)
+			roles = set(
+				frappe.get_all(
+					"Has Role",
+					filters={"parent": user, "parenttype": "User"},
+					pluck="role",
+					ignore_permissions=True,
+				)
+			)
+			for foreign_role in ("System Manager", SUPERADMIN_ROLE, FACILITY_ADMIN_ROLE):
+				self.assertNotIn(foreign_role, roles)
+			self.assertIn(FACILITY_USER_ROLE, roles)
+
+	def test_integration_failure_rolls_back_facility_and_user(self):
+		superadmin = self._integration_superadmin()
+		with self.set_user(superadmin):
+			with patch(
+				"erpnext.healthbuk_integration._ensure_integration_keys",
+				side_effect=RuntimeError("simulated key failure"),
+			):
+				with self.assertRaises(frappe.ValidationError) as raised:
+					self._create_integration_company(
+						"Gammax Integration Facility", "GIFX"
+					)
+			self.assertIn(
+				"Could not set up the HealthBuk integration account",
+				str(raised.exception),
+			)
+			self.assertFalse(
+				frappe.db.exists("Company", "Gammax Integration Facility")
+			)
+			self.assertFalse(
+				frappe.db.exists("User", "gammax-integration@healthbuk.com")
+			)

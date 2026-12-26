@@ -45,6 +45,7 @@ frappe.ui.form.on("Company", {
 			frm.set_df_property("facility_admin_email", "read_only", 1);
 			frm.set_df_property("facility_admin_password", "read_only", 1);
 		}
+		erpnext.company.apply_healthbuk_integration_permissions(frm);
 		if (frm.doc.__islocal) {
 			frm.set_value("reporting_currency", "");
 		}
@@ -124,6 +125,7 @@ frappe.ui.form.on("Company", {
 			}).join("");
 			frm.set_value("abbr", abbr);
 		}
+		erpnext.company.maybe_prefill_integration_email(frm);
 	},
 
 	parent_company: function (frm) {
@@ -223,7 +225,19 @@ frappe.ui.form.on("Company", {
 			frm.set_value("reporting_currency", "");
 		}
 
+		erpnext.company.setup_healthbuk_integration(frm);
 		erpnext.company.set_chart_of_accounts_options(frm);
+	},
+
+	integration_enabled: function (frm) {
+		erpnext.company.setup_healthbuk_integration(frm);
+		erpnext.company.maybe_prefill_integration_email(frm);
+	},
+
+	integration_email: function (frm) {
+		if ((frm.doc.integration_email || "").trim() !== frm.__healthbuk_auto_email) {
+			frm.__healthbuk_auto_email = null;
+		}
 	},
 
 	make_default_tax_template: function (frm) {
@@ -288,6 +302,289 @@ frappe.ui.form.on("Company", {
 		});
 	},
 });
+
+erpnext.company.healthbuk_integration_fields = [
+	"integration_enabled",
+	"integration_email",
+	"integration_user",
+	"integration_public_key",
+	"integration_secret_key",
+];
+
+erpnext.company.can_manage_healthbuk_integration = function () {
+	return !(frappe.boot && frappe.boot.healthbuk_can_manage_modules === false);
+};
+
+erpnext.company.apply_healthbuk_integration_permissions = function (frm) {
+	if (erpnext.company.can_manage_healthbuk_integration()) {
+		return;
+	}
+	erpnext.company.healthbuk_integration_fields.forEach((fieldname) => {
+		if (frm.fields_dict[fieldname]) {
+			frm.set_df_property(fieldname, "read_only", 1);
+		}
+	});
+};
+
+erpnext.company.maybe_prefill_integration_email = function (frm) {
+	if (!erpnext.company.can_manage_healthbuk_integration()) {
+		return;
+	}
+	if (frm.doc.integration_enabled !== "Yes") {
+		return;
+	}
+	const company_name = (frm.doc.company_name || "").trim();
+	if (!company_name) {
+		return;
+	}
+	const current = (frm.doc.integration_email || "").trim();
+	if (current && current !== frm.__healthbuk_auto_email) {
+		return;
+	}
+	if (frm.__healthbuk_email_request_for === company_name) {
+		return;
+	}
+	frm.__healthbuk_email_request_for = company_name;
+	const requested_for = company_name;
+	frappe
+		.xcall(
+			"erpnext.healthbuk_integration.suggest_integration_email",
+			{ company_name: requested_for },
+			"POST"
+		)
+		.then((email) => {
+			if (!email || frm.doc.integration_enabled !== "Yes") {
+				return;
+			}
+			if (
+				frm.__healthbuk_email_request_for !== requested_for ||
+				(frm.doc.company_name || "").trim() !== requested_for
+			) {
+				return;
+			}
+			const latest = (frm.doc.integration_email || "").trim();
+			if (!latest || latest === frm.__healthbuk_auto_email) {
+				frm.set_value("integration_email", email);
+				frm.__healthbuk_auto_email = email;
+			}
+		})
+		.catch(() => {})
+		.finally(() => {
+			if (frm.__healthbuk_email_request_for === requested_for) {
+				delete frm.__healthbuk_email_request_for;
+			}
+		});
+};
+
+erpnext.company.copy_integration_value = function (value) {
+	if (!value) {
+		frappe.show_alert({
+			message: __("Nothing to copy."),
+			indicator: "orange",
+		});
+		return;
+	}
+	frappe.utils.copy_to_clipboard(value);
+	frappe.show_alert({
+		message: __("Copied to clipboard."),
+		indicator: "green",
+	});
+};
+
+erpnext.company.fetch_integration_credentials = function (frm) {
+	return frappe.xcall(
+		"erpnext.healthbuk_integration.get_integration_credentials",
+		{ company: frm.doc.name },
+		"POST"
+	);
+};
+
+erpnext.company.setup_healthbuk_integration = function (frm) {
+	if (!frm.fields_dict || !frm.fields_dict.integration_enabled) {
+		return;
+	}
+	erpnext.company.apply_healthbuk_integration_permissions(frm);
+
+	const canManage = erpnext.company.can_manage_healthbuk_integration();
+	const canView = canManage || frappe.user.has_role("Facility Admin");
+	if (!canView) {
+		frm.toggle_display(
+			["section_break_healthbuk_integration"].concat(
+				erpnext.company.healthbuk_integration_fields
+			),
+			false
+		);
+		erpnext.company.sync_healthbuk_rotate_button(frm);
+		return;
+	}
+
+	const field = frm.fields_dict.integration_enabled;
+	const $controlWrapper = field.$wrapper.find(".control-input-wrapper");
+	let $group = $controlWrapper.find(".healthbuk-integration-radio");
+	if (!$group.length) {
+		const groupName =
+			"healthbuk-integration-enabled-" +
+			String(frm.doc.name || "new").replace(/[^a-zA-Z0-9_-]/g, "_");
+		$group = $(
+			'<div class="healthbuk-integration-radio d-flex align-items-center" style="gap: 16px; min-height: 28px;"></div>'
+		);
+		["No", "Yes"].forEach((value) => {
+			const id = `${groupName}-${value.toLowerCase()}`;
+			const $label = $(
+				`<label class="radio-inline" for="${id}" style="margin: 0; font-weight: normal;"><input type="radio" id="${id}" name="${groupName}" value="${value}"> <span>${__(
+					value
+				)}</span></label>`
+			);
+			$group.append($label);
+		});
+		$controlWrapper.append($group);
+		$group.on("change", 'input[type="radio"]', function () {
+			const value = $(this).val();
+			if (frm.doc.integration_enabled !== value) {
+				frm.set_value("integration_enabled", value);
+			}
+		});
+	}
+	field.$wrapper.find(".control-input").hide();
+	field.$wrapper.find(".control-value").hide();
+	$group.find('input[type="radio"]').each(function () {
+		const $radio = $(this);
+		const checked = (frm.doc.integration_enabled || "No") === $radio.val();
+		$radio
+			.prop("checked", checked)
+			.prop("disabled", !canManage || !!field.df.read_only);
+	});
+
+	erpnext.company.setup_healthbuk_integration_actions(frm);
+	erpnext.company.sync_healthbuk_rotate_button(frm);
+};
+
+erpnext.company.setup_healthbuk_integration_actions = function (frm) {
+	const secretField = frm.fields_dict.integration_secret_key;
+	if (!secretField || !secretField.$wrapper) {
+		return;
+	}
+	let $actions = secretField.$wrapper.find(".healthbuk-integration-actions");
+	if (!$actions.length) {
+		$actions = $(`
+			<div class="healthbuk-integration-actions small" style="margin-top: 6px;">
+				<p class="text-muted" style="margin-bottom: 6px;">${frappe.utils.escape_html(
+					__(
+						"Use these details to connect HealthBuk apps to this facility. Only the HealthBuk superadmin can change them."
+					)
+				)}</p>
+				<div class="btn-group btn-group-xs">
+					<button type="button" class="btn btn-default" data-action="copy-email">${__(
+						"Copy Email"
+					)}</button>
+					<button type="button" class="btn btn-default" data-action="copy-public-key">${__(
+						"Copy Public Key"
+					)}</button>
+					<button type="button" class="btn btn-default" data-action="show-secret-key">${__(
+						"Show Secret Key"
+					)}</button>
+					<button type="button" class="btn btn-default" data-action="copy-secret-key">${__(
+						"Copy Secret Key"
+					)}</button>
+				</div>
+			</div>
+		`);
+		$actions.on("click", "button[data-action]", function (event) {
+			event.preventDefault();
+			const action = $(this).data("action");
+			if (action === "copy-email") {
+				erpnext.company.copy_integration_value(frm.doc.integration_email);
+			} else if (action === "copy-public-key") {
+				erpnext.company.copy_integration_value(frm.doc.integration_public_key);
+			} else if (action === "show-secret-key" || action === "copy-secret-key") {
+				erpnext.company
+					.fetch_integration_credentials(frm)
+					.then((data) => {
+						const secret = data && data.integration_secret_key;
+						if (action === "copy-secret-key") {
+							erpnext.company.copy_integration_value(secret);
+							return;
+						}
+						if (!secret) {
+							erpnext.company.copy_integration_value(secret);
+							return;
+						}
+						frappe.msgprint({
+							title: __("Integration Secret Key"),
+							indicator: "orange",
+							message: `<div style="word-break: break-all;"><code>${frappe.utils.escape_html(
+								secret
+							)}</code></div>`,
+						});
+					})
+					.catch(() => {
+						frappe.show_alert({
+							message: __("Could not load integration credentials."),
+							indicator: "red",
+						});
+					});
+			}
+		});
+		secretField.$wrapper.append($actions);
+	}
+	const hasCredentials =
+		!frm.is_new() &&
+		frm.doc.integration_enabled === "Yes" &&
+		!!frm.doc.integration_user;
+	$actions.toggle(hasCredentials);
+};
+
+erpnext.company.sync_healthbuk_rotate_button = function (frm) {
+	const label = __("Rotate Keys");
+	if (frm.custom_buttons && frm.custom_buttons[label]) {
+		frm.remove_custom_button(label);
+	}
+	if (!erpnext.company.can_manage_healthbuk_integration()) {
+		return;
+	}
+	if (
+		frm.is_new() ||
+		frm.doc.integration_enabled !== "Yes" ||
+		!frm.doc.integration_user ||
+		!frm.add_custom_button
+	) {
+		return;
+	}
+	frm.add_custom_button(label, function () {
+		frappe.confirm(
+			__(
+				"Rotate the integration keys? Existing apps will stop connecting until their keys are updated."
+			),
+			function () {
+				frappe.call({
+					method: "erpnext.healthbuk_integration.rotate_integration_credentials",
+					type: "POST",
+					args: { company: frm.doc.name },
+					freeze: true,
+					freeze_message: __("Rotating integration keys..."),
+					callback: function (r) {
+						if (r.exc || !r.message) {
+							return;
+						}
+						const apiKey = r.message.api_key || "";
+						const apiSecret = r.message.api_secret || "";
+						frm.doc.integration_public_key = apiKey;
+						frm.doc.integration_secret_key = "*".repeat(apiSecret.length);
+						frm.refresh_field("integration_public_key");
+						frm.refresh_field("integration_secret_key");
+						frappe.show_alert({
+							message: __("Integration keys rotated."),
+							indicator: "green",
+						});
+					},
+				});
+			},
+			null,
+			__("Rotate Keys"),
+			__("Cancel")
+		);
+	});
+};
 
 erpnext.company.set_chart_of_accounts_options = function (frm) {
 	var selected_value = frm.doc.chart_of_accounts;
