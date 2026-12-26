@@ -1406,6 +1406,45 @@ def seed_facility_designations(doc, method=None):
 	copy_platform_designations(doc.name)
 
 
+def cleanup_facility_links_on_company_trash(doc, method=None):
+	"""Drop facility-owned records that link back to a Company being deleted.
+
+	``seed_facility_designations`` and ``ensure_facility_parties`` attach records
+	to a facility, and their Link fields point at the Company.  ``Company.on_trash``
+	runs before the link check, so clearing them here is what keeps a facility
+	deletable instead of raising ``LinkExistsError``.
+	"""
+	if getattr(doc, "doctype", None) != "Company":
+		return
+	company = doc.name
+
+	# Seeded Designation copies belong to the facility and are named after its abbr.
+	frappe.db.delete("Designation", {"company": company})
+
+	# Company Restriction is a child table whose ``company`` links to Company.
+	restrictions = frappe.get_all(
+		"Company Restriction",
+		filters={"company": company},
+		fields=["parent", "parenttype"],
+		limit_page_length=0,
+		ignore_permissions=True,
+	)
+	frappe.db.delete("Company Restriction", {"company": company})
+
+	for parenttype, parent in {(row.parenttype, row.parent) for row in restrictions}:
+		# A master scoped only to the departing facility has no allowed company
+		# left, so remove it rather than leave an unreachable record behind.
+		if not frappe.db.get_value(parenttype, parent, "restrict_to_companies"):
+			continue
+		if frappe.db.exists("Company Restriction", {"parent": parent, "parenttype": parenttype}):
+			continue
+		try:
+			frappe.delete_doc(parenttype, parent, ignore_permissions=True)
+		except frappe.LinkExistsError:
+			# Still referenced by transactions; keep it instead of blocking deletion.
+			pass
+
+
 def _ensure_facility_admin_roles(user: str):
 	doc = frappe.get_doc("User", user)
 	existing_roles = {row.role for row in (doc.get("roles") or []) if row.get("role")}

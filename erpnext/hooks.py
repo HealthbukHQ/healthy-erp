@@ -367,6 +367,7 @@ doc_events = {
 	"Company": {
 		"validate": "erpnext.healthbuk_integration.validate_company_integration",
 		"after_rename": "erpnext.regional.rename_vat_settings",
+		"on_trash": "erpnext.healthbuk_tenancy.cleanup_facility_links_on_company_trash",
 		"on_update": [
 			"erpnext.healthbuk_tenancy.clear_company_caches",
 			"erpnext.healthbuk_tenancy.seed_facility_designations",
