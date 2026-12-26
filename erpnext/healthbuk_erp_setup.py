@@ -548,11 +548,13 @@ def get_company_account_defaults(company: str) -> dict:
 	)
 	company_doc = frappe.db.get_value("Company", company, list(fields), as_dict=True) or {}
 	values = {fieldname: company_doc.get(fieldname) for fieldname in fields}
+	# Account.account_type options, not root_type values: "Income"/"Expense" are root types
+	# and never match an account_type filter.
 	fallbacks = {
 		"default_receivable_account": ("Receivable",),
 		"default_payable_account": ("Payable",),
-		"default_income_account": ("Income",),
-		"default_expense_account": ("Expense", "Cost of Goods Sold"),
+		"default_income_account": ("Income Account",),
+		"default_expense_account": ("Expense Account", "Cost of Goods Sold"),
 		"default_cash_account": ("Cash",),
 		"default_bank_account": ("Bank",),
 	}

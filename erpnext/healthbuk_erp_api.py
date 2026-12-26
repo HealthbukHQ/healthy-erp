@@ -321,6 +321,29 @@ def _prepare_purchase_invoice_payload(payload: dict, company: str):
 			row["expense_account"] = expense_account
 
 
+def _prepare_sales_invoice_payload(payload: dict, company: str):
+	"""Default the mandatory per-row account and cost center when the mapper omits them.
+
+	ERPNext backfills these during validate from the Company defaults, but only when the
+	Company default fields are set. ``get_company_account_defaults`` also falls back to
+	account search, so filling here is strictly more reliable than relying on validate.
+	"""
+	defaults = get_company_account_defaults(company)
+	income_account = defaults.get("default_income_account")
+	cost_center = (
+		payload.get("cost_center")
+		or frappe.db.get_value("Company", company, "cost_center")
+		or get_company_root_cost_center(company)
+	)
+	if cost_center and not payload.get("cost_center"):
+		payload["cost_center"] = cost_center
+	for row in payload.get("items") or []:
+		if income_account and not row.get("income_account"):
+			row["income_account"] = income_account
+		if cost_center and not row.get("cost_center"):
+			row["cost_center"] = cost_center
+
+
 def _create_document(doctype: str, payload: dict, submit: bool = True, company: str | None = None):
 	_validate_doctype(doctype)
 	payload = dict(payload or {})
@@ -363,6 +386,8 @@ def _create_document(doctype: str, payload: dict, submit: bool = True, company: 
 			_prepare_payment_entry_payload(doctype_payload, resolved_company)
 		elif doctype == "Purchase Invoice":
 			_prepare_purchase_invoice_payload(doctype_payload, resolved_company)
+		elif doctype == "Sales Invoice":
+			_prepare_sales_invoice_payload(doctype_payload, resolved_company)
 		if not doctype_payload.get("naming_series"):
 			doctype_payload["naming_series"] = NAMING_SERIES_DEFAULTS[doctype]
 
@@ -391,8 +416,8 @@ def _create_document(doctype: str, payload: dict, submit: bool = True, company: 
 @frappe.whitelist(methods=["POST"])
 def create_document(
 	doctype: str,
-	data=None,
-	submit=1,
+	data: dict | str | None = None,
+	submit: int | bool = 1,
 	company: str | None = None,
 	**kwargs,
 ):
@@ -402,47 +427,57 @@ def create_document(
 
 
 @frappe.whitelist(methods=["POST"])
-def create_sales_invoice(data=None, submit=1, company: str | None = None, **kwargs):
+def create_sales_invoice(
+	data: dict | str | None = None, submit: int | bool = 1, company: str | None = None, **kwargs
+):
 	return _create_document(
 		"Sales Invoice", _extract_payload(data, kwargs), submit=_as_bool(submit), company=company
 	)
 
 
 @frappe.whitelist(methods=["POST"])
-def create_purchase_invoice(data=None, submit=1, company: str | None = None, **kwargs):
+def create_purchase_invoice(
+	data: dict | str | None = None, submit: int | bool = 1, company: str | None = None, **kwargs
+):
 	return _create_document(
 		"Purchase Invoice", _extract_payload(data, kwargs), submit=_as_bool(submit), company=company
 	)
 
 
 @frappe.whitelist(methods=["POST"])
-def create_payment_entry(data=None, submit=1, company: str | None = None, **kwargs):
+def create_payment_entry(
+	data: dict | str | None = None, submit: int | bool = 1, company: str | None = None, **kwargs
+):
 	return _create_document(
 		"Payment Entry", _extract_payload(data, kwargs), submit=_as_bool(submit), company=company
 	)
 
 
 @frappe.whitelist(methods=["POST"])
-def create_item(data=None, submit=0, company: str | None = None, **kwargs):
+def create_item(
+	data: dict | str | None = None, submit: int | bool = 0, company: str | None = None, **kwargs
+):
 	return _create_document(
 		"Item", _extract_payload(data, kwargs), submit=False, company=company
 	)
 
 
 @frappe.whitelist(methods=["POST"])
-def create_cost_center(data=None, submit=0, company: str | None = None, **kwargs):
+def create_cost_center(
+	data: dict | str | None = None, submit: int | bool = 0, company: str | None = None, **kwargs
+):
 	return _create_document(
 		"Cost Center", _extract_payload(data, kwargs), submit=False, company=company
 	)
 
 
 @frappe.whitelist(methods=["POST"])
-def upsert_item(data=None, company: str | None = None, **kwargs):
+def upsert_item(data: dict | str | None = None, company: str | None = None, **kwargs):
 	return create_item(data=data, company=company, **kwargs)
 
 
 @frappe.whitelist(methods=["POST"])
-def upsert_cost_center(data=None, company: str | None = None, **kwargs):
+def upsert_cost_center(data: dict | str | None = None, company: str | None = None, **kwargs):
 	return create_cost_center(data=data, company=company, **kwargs)
 
 

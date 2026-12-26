@@ -5,7 +5,7 @@ import uuid
 
 import frappe
 from frappe.permissions import add_user_permission
-from frappe.utils import getdate, today
+from frappe.utils import flt, getdate, today
 
 from erpnext.healthbuk_erp_api import (
 	create_cost_center,
@@ -37,8 +37,10 @@ from erpnext.healthbuk_erp_setup import (
 	ensure_uom,
 	find_facility_party,
 	get_shared_service_items,
+	service_item_integration_id,
 )
 from erpnext.healthbuk_install import FACILITY_USER_ROLE
+from erpnext.patches.v17_0 import adopt_legacy_healthbuk_service_items
 from erpnext.tests.utils import ERPNextTestSuite
 
 COMPANY = "HB ERP Test Facility"
@@ -181,6 +183,61 @@ class TestHealthBukErpSetup(ERPNextTestSuite):
 		)
 		self.assertTrue(service["name"].startswith("HealthBuk Service - Lab Bill"))
 		self.assertNotEqual(service["name"], "Lab Bill")
+
+	def _insert_legacy_service_item(self, category):
+		"""An Item as the pre-tag setup created it: no ``integration_id``, group = category."""
+		return frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": category,
+				"item_name": category,
+				"item_group": category,
+				"stock_uom": PRODUCT_UOM,
+				"is_stock_item": 0,
+				"is_sales_item": 1,
+				"is_purchase_item": 1,
+				"include_item_in_manufacturing": 0,
+				"grant_commission": 0,
+				"disabled": 0,
+				"restrict_to_companies": 0,
+			}
+		).insert(ignore_permissions=True)
+
+	def test_patch_adopts_untagged_service_item_without_creating_duplicate(self):
+		category = "Debt Recovery"
+		tag = service_item_integration_id(category)
+		tagged = frappe.db.get_value("Item", {"integration_id": tag}, "name")
+		if tagged:
+			frappe.delete_doc("Item", tagged, ignore_permissions=True, force=True)
+		legacy = self._insert_legacy_service_item(category)
+
+		adopt_legacy_healthbuk_service_items.execute()
+
+		legacy.reload()
+		self.assertEqual(legacy.integration_id, tag)
+		self.assertFalse(legacy.disabled)
+		self.assertEqual(frappe.db.get_value("Item", {"integration_id": tag}, "name"), category)
+		self.assertFalse(frappe.db.exists("Item", f"HealthBuk Service - {category}"))
+
+	def test_patch_disables_duplicate_untagged_service_item(self):
+		category = "Deposit"
+		tag = service_item_integration_id(category)
+		tagged = frappe.db.get_value("Item", {"integration_id": tag}, "name")
+		if tagged:
+			frappe.delete_doc("Item", tagged, ignore_permissions=True, force=True)
+		legacy = self._insert_legacy_service_item(category)
+		# The tagged setup on a site that already had the legacy item creates a new copy.
+		ensure_shared_service_items()
+		duplicate = frappe.db.get_value("Item", {"integration_id": tag}, "name")
+		self.assertNotEqual(duplicate, category)
+
+		adopt_legacy_healthbuk_service_items.execute()
+
+		legacy.reload()
+		self.assertFalse(legacy.integration_id)
+		self.assertTrue(legacy.disabled)
+		self.assertEqual(frappe.db.get_value("Item", {"integration_id": tag}, "name"), duplicate)
+		self.assertFalse(frappe.db.get_value("Item", duplicate, "disabled"))
 
 	def test_fractional_uom_is_not_forced_whole_number(self):
 		uom = f"kg-{uuid.uuid4().hex[:6]}"
@@ -378,6 +435,38 @@ class TestHealthBukErpSetup(ERPNextTestSuite):
 		self.assertEqual(second["name"], first["name"])
 		self.assertEqual(second["docstatus"], 1)
 
+	def test_create_sales_invoice_defaults_income_account_and_cost_center(self):
+		lookups = self._lookups()
+		suffix = uuid.uuid4().hex[:8]
+		item_row = {
+			"item_code": lookups["items_by_category"]["General Bill"],
+			"qty": 1,
+			"rate": 40,
+			"uom": lookups["default_uom"],
+		}
+		payload = {
+			"customer": lookups["customer"]["name"],
+			"posting_date": today(),
+			"due_date": today(),
+			"currency": frappe.db.get_value("Company", self.company, "default_currency"),
+			"conversion_rate": 1,
+			"items": [item_row],
+			"integration_id": f"SI-DEF-{suffix}",
+		}
+		with self.set_user(self.integration_user):
+			result = create_sales_invoice(data=payload, company=self.company)
+		self.assertFalse(result["existed"])
+		doc = frappe.get_doc("Sales Invoice", result["name"])
+		self.assertEqual(doc.docstatus, 1)
+		self.assertTrue(doc.cost_center)
+		self.assertTrue(doc.items[0].cost_center)
+		self.assertTrue(doc.items[0].income_account)
+		if lookups.get("default_ledger_cost_center"):
+			self.assertEqual(doc.cost_center, lookups["default_ledger_cost_center"])
+			self.assertEqual(doc.items[0].cost_center, lookups["default_ledger_cost_center"])
+		if lookups.get("default_income_account"):
+			self.assertEqual(doc.items[0].income_account, lookups["default_income_account"])
+
 	def test_create_purchase_invoice_uses_refund_item(self):
 		lookups = self._lookups()
 		suffix = uuid.uuid4().hex[:8]
@@ -453,6 +542,58 @@ class TestHealthBukErpSetup(ERPNextTestSuite):
 		self.assertEqual(
 			frappe.db.get_value("Account", pay_doc.paid_to, "account_type"),
 			"Payable",
+		)
+
+	def test_create_payment_entry_submit_allocates_against_sales_invoice(self):
+		lookups, item_row = self._set_leaf_group_defaults()
+		suffix = uuid.uuid4().hex[:8]
+		invoice_payload = {
+			"customer": lookups["customer"]["name"],
+			"posting_date": today(),
+			"due_date": today(),
+			"cost_center": lookups["default_ledger_cost_center"],
+			"currency": frappe.db.get_value("Company", self.company, "default_currency"),
+			"conversion_rate": 1,
+			"items": [item_row],
+			"integration_id": f"BILL-PE-{suffix}",
+		}
+		payment_payload = {
+			"payment_type": "Receive",
+			"party_type": "Customer",
+			"party": lookups["customer"]["name"],
+			"mode_of_payment": "Cash",
+			"posting_date": today(),
+			"reference_date": today(),
+			"reference_no": f"RCV-PE-{suffix}",
+			"paid_amount": 100,
+			"received_amount": 100,
+			"cost_center": lookups["default_ledger_cost_center"],
+			"integration_id": f"PAY-PE-{suffix}",
+			"references": [
+				{
+					"reference_doctype": "Sales Invoice",
+					"reference_name": "",  # filled in below, after the invoice exists
+					"outstanding_amount": 100,
+					"allocated_amount": 100,
+				}
+			],
+		}
+		with self.set_user(self.integration_user):
+			invoice = create_sales_invoice(data=invoice_payload, company=self.company)
+			payment_payload["references"][0]["reference_name"] = invoice["name"]
+			payment = create_payment_entry(data=payment_payload, company=self.company)
+
+		self.assertEqual(invoice["docstatus"], 1)
+		self.assertFalse(payment["existed"])
+		self.assertEqual(payment["docstatus"], 1)
+		self.assertEqual(
+			flt(frappe.db.get_value("Sales Invoice", invoice["name"], "outstanding_amount")), 0
+		)
+		self.assertTrue(
+			frappe.db.exists(
+				"GL Entry",
+				{"voucher_type": "Payment Entry", "voucher_no": payment["name"], "docstatus": 1},
+			)
 		)
 
 	def test_cross_facility_access_is_denied(self):
