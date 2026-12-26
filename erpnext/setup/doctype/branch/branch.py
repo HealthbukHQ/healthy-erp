@@ -17,7 +17,7 @@ class Branch(Document):
 		from frappe.types import DF
 
 		branch: DF.Data
-		company: DF.Link
+		company: DF.Link | None
 	# end: auto-generated types
 
 	def autoname(self):

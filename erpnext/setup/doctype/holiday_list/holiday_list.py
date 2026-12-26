@@ -27,7 +27,7 @@ class HolidayList(Document):
 		from erpnext.setup.doctype.holiday.holiday import Holiday
 
 		color: DF.Color | None
-		company: DF.Link
+		company: DF.Link | None
 		country: DF.Autocomplete | None
 		from_date: DF.Date
 		holiday_list_name: DF.Data

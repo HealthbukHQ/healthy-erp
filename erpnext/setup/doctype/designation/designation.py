@@ -16,7 +16,7 @@ class Designation(Document):
 	if TYPE_CHECKING:
 		from frappe.types import DF
 
-		company: DF.Link
+		company: DF.Link | None
 		description: DF.Text | None
 		designation_name: DF.Data
 	# end: auto-generated types
