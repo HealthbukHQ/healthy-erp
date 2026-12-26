@@ -207,6 +207,13 @@ def _release_savepoint(savepoint: str | None):
 	release = getattr(frappe.db, "release_savepoint", None)
 	if not release:
 		return
+	if frappe.db.db_type == "postgres":
+		# Postgres aborts the whole transaction on any failed statement, even
+		# one this function swallows - releasing a savepoint that is already
+		# gone poisoned the test bootstrap with InFailedSqlTransaction. There
+		# is no catalog to check first, and skipping is harmless: an
+		# unreleased savepoint disappears when the transaction ends.
+		return
 	try:
 		release(savepoint)
 	except Exception:
