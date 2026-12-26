@@ -361,6 +361,7 @@ class TestHealthBukTenancy(IntegrationTestCase):
 				facility_supports_item("report", report, ARENA), report
 			)
 		self.assertFalse(facility_supports_item("page", "permission-manager", ARENA))
+		self.assertTrue(facility_supports_item("page", "dashboard-view", ARENA))
 		with self.set_user(arena_admin):
 			old_form = getattr(frappe.local, "form_dict", None)
 			old_request = getattr(frappe.local, "request", None)
@@ -1394,6 +1395,22 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		self.assertEqual([d["name"] for d in bootinfo["dashboards"]], ["Accounts"])
 		self.assertEqual(bootinfo["home_shell"], "Accounts")
 		self.assertNotIn("Selling", bootinfo["module_app"])
+
+	def test_platform_admin_boot_fills_missing_default_company_for_dashboard_filters(self):
+		superadmin = self._make_user(
+			"_hb_dashboard_boot_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		bootinfo = {
+			"user": {"defaults": {}},
+			"sysdefaults": {"company": "", "default_company": ""},
+			"module_sidebars": {},
+		}
+		with self.set_user(superadmin):
+			extend_bootinfo(bootinfo=bootinfo)
+		self.assertEqual(bootinfo["user"]["defaults"]["company"], PLATFORM)
+		self.assertEqual(bootinfo["sysdefaults"]["company"], PLATFORM)
+		self.assertEqual(bootinfo["sysdefaults"]["default_company"], PLATFORM)
 
 	def test_menu_hides_disabled_module_shells_and_blocks_url_links(self):
 		arena_admin = self._make_user(

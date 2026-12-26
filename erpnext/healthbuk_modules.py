@@ -54,7 +54,9 @@ NON_SELECTABLE_BUSINESS_MODULES = frozenset(
 # Base-module items have no selectable module owner.  Keep only platform/UI
 # essentials open to facilities; reports and other base pages stay blocked
 # (the Setup menu allow-list is applied separately in healthbuk_tenancy).
-BASE_MODULE_ALLOWED_PAGES = frozenset({"desktop", "notifications", "profile", "search"})
+BASE_MODULE_ALLOWED_PAGES = frozenset(
+	{"dashboard-view", "desktop", "notifications", "profile", "search"}
+)
 BASE_MODULE_ALLOWED_REPORTS: frozenset[str] = frozenset()
 BASE_MODULE_ALLOWED_WORKSPACES = frozenset({"Home"})
 

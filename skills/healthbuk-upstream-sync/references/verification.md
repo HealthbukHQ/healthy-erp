@@ -102,7 +102,7 @@ When UI/menu/permissions changed:
   - business documents (e.g. Sales Invoice, Journal Entry) create/submit using standard ERPNext role permissions
   - facility-owned Setup records (Finance Book, Payment Terms Template, Cheque Print Template, ...) save for own facility and are isolated from other facilities
   - Fiscal Year and Mode of Payment are facility-owned through their existing `companies` / `accounts` child tables; empty-row platform defaults are read-only; another facility's scoped records are hidden
-  - CRM/Support/Subcontracting DocTypes and base-module reports/pages (for example `Audit System Hooks`, `permission-manager`) are blocked by URL/API/list; only Desk shell pages (`desktop`, `notifications`, `profile`, `search`) and `Home` stay open
+  - CRM/Support/Subcontracting DocTypes and base-module reports/pages (for example `Audit System Hooks`, `permission-manager`) are blocked by URL/API/list; only Desk shell pages (`dashboard-view`, `desktop`, `notifications`, `profile`, `search`) and `Home` stay open
   - Organization Branch/Department/Designation/Holiday List load and save for own facility
   - Authorization Rule/Email Digest/templates/Transaction Deletion Record load without platform errors
   - shared setup links are absent from module sidebars

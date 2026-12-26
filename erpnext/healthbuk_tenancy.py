@@ -2578,7 +2578,28 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 		bootinfo["healthbuk_can_manage_modules"] = can_manage_facility_modules(user)
 	except Exception:
 		bootinfo["healthbuk_can_manage_modules"] = False
-	if not user or user == "Guest" or is_platform_admin(user):
+	if not user or user == "Guest":
+		return
+	if is_platform_admin(user):
+		companies = frappe.get_all("Company", pluck="name", ignore_permissions=True)
+		default_company = frappe.defaults.get_user_default("Company", user=user)
+		if not default_company or default_company not in companies:
+			default_company = (
+				frappe.db.get_value("Company", {"is_platform_facility": 1}, "name")
+				or (companies[0] if companies else None)
+			)
+		if default_company:
+			user_info = bootinfo.get("user")
+			if isinstance(user_info, dict):
+				defaults = user_info.setdefault("defaults", {})
+				if isinstance(defaults, dict) and not defaults.get("company"):
+					defaults["company"] = default_company
+			sysdefaults = bootinfo.get("sysdefaults")
+			if isinstance(sysdefaults, dict):
+				if not sysdefaults.get("company"):
+					sysdefaults["company"] = default_company
+				if "default_company" in sysdefaults and not sysdefaults.get("default_company"):
+					sysdefaults["default_company"] = default_company
 		return
 	allowed = get_allowed_companies(user) or set()
 	enabled_modules = get_user_enabled_modules(user)
