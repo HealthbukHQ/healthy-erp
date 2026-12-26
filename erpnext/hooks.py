@@ -373,6 +373,7 @@ doc_events = {
 			"erpnext.healthbuk_tenancy.assign_facility_admin",
 			"erpnext.healthbuk_tenancy.sync_company_module_roles",
 			"erpnext.healthbuk_integration.sync_company_integration",
+			"erpnext.healthbuk_erp_setup.sync_company_erp_setup",
 		],
 	},
 	"Address": {

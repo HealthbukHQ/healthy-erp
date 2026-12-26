@@ -614,3 +614,4 @@ erpnext.patches.v17_0.set_platform_facility
 erpnext.patches.v17_0.setup_healthbuk_tenancy
 erpnext.patches.v17_0.align_healthbuk_facility_setup
 erpnext.patches.v17_0.remove_facility_business_custom_permissions
+erpnext.patches.v17_0.setup_healthbuk_erp_integration

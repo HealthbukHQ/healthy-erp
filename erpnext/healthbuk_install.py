@@ -445,6 +445,12 @@ def ensure_facility_owned_setup_fields():
 		create_custom_fields(fields, ignore_validate=True)
 
 
+def ensure_erp_integration_setup():
+	from erpnext.healthbuk_erp_setup import ensure_erp_integration_setup as _ensure
+
+	_ensure()
+
+
 def ensure_healthbuk_setup():
 	ensure_roles()
 	cleanup_orphan_permissions()
@@ -454,6 +460,7 @@ def ensure_healthbuk_setup():
 	ensure_custom_permissions()
 	ensure_superadmin()
 	ensure_platform_admin_roles()
+	ensure_erp_integration_setup()
 	clear_module_cache()
 	try:
 		frappe.cache.delete_key("bootinfo")
@@ -488,6 +495,7 @@ def after_migrate():
 	ensure_custom_permissions()
 	ensure_superadmin()
 	ensure_platform_admin_roles()
+	ensure_erp_integration_setup()
 	try:
 		from erpnext.healthbuk_tenancy import sync_all_facility_module_roles
 

@@ -1,0 +1,473 @@
+# Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
+# For license information, please see license.txt
+
+"""Whitelisted ERP endpoints for the HealthManager accounting sync.
+
+Standard Frappe REST remains available for reads and normal document actions.
+These methods add the sync-specific behaviour HealthManager needs: idempotent
+creation keyed by ``integration_id``, create-and-submit in one request, product
+Item/Cost Center provisioning for the facility integration account, and lookups
+of the facility's Cash Patient, HealthBuk Refund Vendor, shared service Items
+and per-company Mode of Payment accounts.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+
+import frappe
+from frappe import _
+
+from erpnext.healthbuk_integration import is_integration_user
+from erpnext.healthbuk_erp_setup import (
+	CASH_PATIENT_NAME,
+	PRODUCT_ITEM_GROUP,
+	PRODUCT_UOM,
+	REFUND_VENDOR_NAME,
+	ROOT_ITEM_GROUP,
+	ensure_company_mode_of_payment_accounts,
+	ensure_facility_erp_setup,
+	ensure_integration_id_fields,
+	ensure_item_group,
+	ensure_product_defaults,
+	ensure_shared_revenue_items,
+	ensure_uom,
+	get_facility_customer,
+	get_facility_mode_accounts,
+	get_facility_supplier,
+	get_shared_service_items,
+)
+
+ALLOWED_DOCTYPES = (
+	"Sales Invoice",
+	"Purchase Invoice",
+	"Payment Entry",
+	"Item",
+	"Cost Center",
+)
+
+NAMING_SERIES_DEFAULTS = {
+	"Sales Invoice": "ACC-SINV-.YYYY.-",
+	"Purchase Invoice": "ACC-PINV-.YYYY.-",
+	"Payment Entry": "ACC-PAY-.YYYY.-",
+}
+
+
+def _as_bool(value) -> bool:
+	if isinstance(value, bool):
+		return value
+	if value is None:
+		return False
+	if isinstance(value, (int, float)):
+		return bool(value)
+	return str(value).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _parse_json_maybe(value):
+	if isinstance(value, str):
+		value = value.strip()
+		if not value:
+			return {}
+		try:
+			return json.loads(value)
+		except Exception:
+			frappe.throw(_("The request payload is not valid JSON."), frappe.ValidationError)
+	return value
+
+
+def _extract_payload(data=None, kwargs: Mapping | None = None) -> dict:
+	payload = {}
+	if data is not None:
+		parsed = _parse_json_maybe(data)
+		if not isinstance(parsed, Mapping):
+			frappe.throw(_("The request payload must be an object."), frappe.ValidationError)
+		payload.update(parsed)
+	for key, value in (kwargs or {}).items():
+		if key in ("cmd", "doctype") and key not in payload:
+			continue
+		if key in ("_", "csrf_token"):
+			continue
+		payload[key] = value
+	return dict(payload)
+
+
+def _validate_doctype(doctype: str):
+	if doctype not in ALLOWED_DOCTYPES:
+		frappe.throw(
+			_("Unsupported document type for HealthBuk ERP sync: {0}").format(doctype),
+			frappe.ValidationError,
+		)
+
+
+def _resolve_company(company: str | None = None) -> str:
+	from erpnext.healthbuk_tenancy import (
+		get_allowed_companies,
+		get_default_company_for_user,
+		is_platform_admin,
+	)
+
+	user = frappe.session.user
+	if not user or user == "Guest":
+		frappe.throw(_("Please log in to use the ERP sync API."), frappe.PermissionError)
+
+	if is_platform_admin(user):
+		if company:
+			if not frappe.db.exists("Company", company):
+				frappe.throw(_("Facility {0} does not exist.").format(company))
+			return company
+		default = frappe.db.get_single_value("Global Defaults", "default_company")
+		if default and frappe.db.exists("Company", default):
+			return default
+		first = frappe.get_all("Company", pluck="name", order_by="creation asc", limit=1)
+		if first:
+			return first[0]
+		frappe.throw(_("Select a facility."), frappe.ValidationError)
+
+	allowed = get_allowed_companies(user) or set()
+	if not allowed:
+		frappe.throw(_("You do not have access to any facility."), frappe.PermissionError)
+	if company:
+		if company not in allowed:
+			frappe.throw(_("You do not have access to this facility."), frappe.PermissionError)
+		return company
+	default = get_default_company_for_user(user)
+	if default in allowed:
+		return default
+	return sorted(allowed)[0]
+
+
+def _can_write(doctype: str) -> bool:
+	if is_integration_user(frappe.session.user):
+		return True
+	return bool(frappe.has_permission(doctype, "create"))
+
+
+def _check_facility_doctype(doctype: str, company: str):
+	from erpnext.healthbuk_modules import facility_supports_doctype
+
+	if not facility_supports_doctype(doctype, company):
+		frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
+
+
+def _find_by_integration_id(doctype: str, integration_id: str, company: str) -> str | None:
+	if not integration_id:
+		return None
+	if doctype == "Item":
+		rows = frappe.get_all(
+			"Item",
+			filters={"integration_id": integration_id},
+			fields=["name", "restrict_to_companies"],
+			order_by="creation asc",
+			ignore_permissions=True,
+		)
+		for row in rows:
+			if not row.restrict_to_companies:
+				return row.name
+			if frappe.db.exists(
+				"Company Restriction",
+				{
+					"parent": row.name,
+					"parenttype": "Item",
+					"parentfield": "allowed_companies",
+					"company": company,
+				},
+			):
+				return row.name
+		return None
+	return frappe.db.get_value(
+		doctype,
+		{"integration_id": integration_id, "company": company},
+		"name",
+	)
+
+
+def _document_summary(doc) -> dict:
+	return {
+		"doctype": doc.doctype,
+		"name": doc.name,
+		"docstatus": doc.docstatus,
+		"status": doc.get("status"),
+		"company": doc.get("company"),
+		"integration_id": doc.get("integration_id"),
+		"item_code": doc.get("item_code") if doc.doctype == "Item" else None,
+		"cost_center_name": doc.get("cost_center_name") if doc.doctype == "Cost Center" else None,
+	}
+
+
+def _prepare_item_payload(payload: dict, company: str):
+	ensure_product_defaults()
+	item_code = (payload.get("item_code") or payload.get("item_name") or "").strip()
+	if not item_code:
+		frappe.throw(_("Item Code or Item Name is required."), frappe.ValidationError)
+	payload["item_code"] = item_code
+	payload.setdefault("item_name", item_code)
+
+	item_group = (payload.get("item_group") or PRODUCT_ITEM_GROUP).strip()
+	if not frappe.db.exists("Item Group", item_group):
+		parent = (
+			PRODUCT_ITEM_GROUP if frappe.db.exists("Item Group", PRODUCT_ITEM_GROUP) else ROOT_ITEM_GROUP
+		)
+		ensure_item_group(item_group, parent_item_group=parent, is_group=0)
+	payload["item_group"] = item_group
+
+	uom = (payload.get("stock_uom") or payload.get("uom") or PRODUCT_UOM).strip()
+	if not frappe.db.exists("UOM", uom):
+		ensure_uom(uom)
+	payload["stock_uom"] = uom
+	payload.pop("uom", None)
+	payload.pop("company", None)
+	if payload.get("integration_id") is None:
+		payload.pop("integration_id", None)
+
+
+def _prepare_cost_center_payload(payload: dict, company: str):
+	name = (payload.get("cost_center_name") or payload.get("name") or "").strip()
+	if not name:
+		frappe.throw(_("Cost Center Name is required."), frappe.ValidationError)
+	payload["cost_center_name"] = name
+	payload.pop("name", None)
+	parent = payload.get("parent_cost_center")
+	if not parent:
+		parent = frappe.db.get_value("Company", company, "cost_center")
+	if not parent:
+		frappe.throw(
+			_("Facility {0} has no default Cost Center to use as parent.").format(company),
+			frappe.ValidationError,
+		)
+	payload["parent_cost_center"] = parent
+	payload.setdefault("is_group", 0)
+	payload["company"] = company
+
+
+def _create_document(doctype: str, payload: dict, submit: bool = True, company: str | None = None):
+	_validate_doctype(doctype)
+	payload = dict(payload or {})
+	doctype_payload = dict(payload)
+	doctype_payload.pop("submit", None)
+	doctype_payload.pop("doctype", None)
+	submit = submit and _as_bool(payload.get("submit", 1))
+
+	requested_company = company or doctype_payload.get("company")
+	resolved_company = _resolve_company(requested_company)
+	_check_facility_doctype(doctype, resolved_company)
+	if not _can_write(doctype):
+		frappe.throw(
+			_("You do not have permission to create {0}.").format(doctype),
+			frappe.PermissionError,
+		)
+
+	integration_id = doctype_payload.get("integration_id")
+	if integration_id:
+		existing_name = _find_by_integration_id(doctype, integration_id, resolved_company)
+		if existing_name:
+			doc = frappe.get_doc(doctype, existing_name)
+			if submit and doc.meta.is_submittable and doc.docstatus == 0:
+				if is_integration_user(frappe.session.user):
+					doc.flags.ignore_permissions = True
+				doc.submit()
+			result = _document_summary(doc)
+			result["existed"] = True
+			return result
+
+	if doctype == "Item":
+		_prepare_item_payload(doctype_payload, resolved_company)
+	elif doctype == "Cost Center":
+		_prepare_cost_center_payload(doctype_payload, resolved_company)
+	else:
+		doctype_payload["company"] = resolved_company
+		if not doctype_payload.get("naming_series"):
+			doctype_payload["naming_series"] = NAMING_SERIES_DEFAULTS[doctype]
+
+	doc = frappe.new_doc(doctype)
+	doc.update(doctype_payload)
+	integration = is_integration_user(frappe.session.user)
+	if integration:
+		doc.flags.ignore_permissions = True
+	doc.insert(ignore_permissions=integration)
+
+	if submit and doc.meta.is_submittable and doc.docstatus == 0:
+		if integration:
+			doc.flags.ignore_permissions = True
+		doc.submit()
+
+	result = _document_summary(doc)
+	result["existed"] = False
+	return result
+
+
+# ---------------------------------------------------------------------------
+# Document endpoints
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist(methods=["POST"])
+def create_document(
+	doctype: str,
+	data=None,
+	submit=1,
+	company: str | None = None,
+	**kwargs,
+):
+	"""Generic idempotent create endpoint for the supported sync DocTypes."""
+	payload = _extract_payload(data, kwargs)
+	return _create_document(doctype, payload, submit=_as_bool(submit), company=company)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_sales_invoice(data=None, submit=1, company: str | None = None, **kwargs):
+	return _create_document(
+		"Sales Invoice", _extract_payload(data, kwargs), submit=_as_bool(submit), company=company
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_purchase_invoice(data=None, submit=1, company: str | None = None, **kwargs):
+	return _create_document(
+		"Purchase Invoice", _extract_payload(data, kwargs), submit=_as_bool(submit), company=company
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_payment_entry(data=None, submit=1, company: str | None = None, **kwargs):
+	return _create_document(
+		"Payment Entry", _extract_payload(data, kwargs), submit=_as_bool(submit), company=company
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_item(data=None, submit=0, company: str | None = None, **kwargs):
+	return _create_document(
+		"Item", _extract_payload(data, kwargs), submit=False, company=company
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_cost_center(data=None, submit=0, company: str | None = None, **kwargs):
+	return _create_document(
+		"Cost Center", _extract_payload(data, kwargs), submit=False, company=company
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def upsert_item(data=None, company: str | None = None, **kwargs):
+	return create_item(data=data, company=company, **kwargs)
+
+
+@frappe.whitelist(methods=["POST"])
+def upsert_cost_center(data=None, company: str | None = None, **kwargs):
+	return create_cost_center(data=data, company=company, **kwargs)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def find_document(
+	doctype: str,
+	integration_id: str | None = None,
+	name: str | None = None,
+	company: str | None = None,
+):
+	"""Read a supported document by ``name`` or ``integration_id``."""
+	_validate_doctype(doctype)
+	resolved_company = _resolve_company(company)
+	_check_facility_doctype(doctype, resolved_company)
+	if not name and integration_id:
+		name = _find_by_integration_id(doctype, integration_id, resolved_company)
+	if not name or not frappe.db.exists(doctype, name):
+		return {"found": False, "document": None}
+	if not (is_integration_user(frappe.session.user) or frappe.has_permission(doctype, "read", name)):
+		frappe.throw(_("You do not have permission to read {0}.").format(doctype), frappe.PermissionError)
+	doc = frappe.get_doc(doctype, name)
+	if doctype == "Item":
+		if doc.get("restrict_to_companies") and not frappe.db.exists(
+			"Company Restriction",
+			{
+				"parent": doc.name,
+				"parenttype": "Item",
+				"parentfield": "allowed_companies",
+				"company": resolved_company,
+			},
+		):
+			return {"found": False, "document": None}
+	elif doc.get("company") and doc.get("company") != resolved_company:
+		return {"found": False, "document": None}
+	return {"found": True, "document": _document_summary(doc)}
+
+
+# ---------------------------------------------------------------------------
+# Lookup endpoints
+# ---------------------------------------------------------------------------
+
+
+def _party_lookup(doctype: str, display_name: str, company: str) -> dict:
+	ensure_facility_erp_setup(company)
+	from erpnext.healthbuk_erp_setup import find_facility_party
+
+	name = find_facility_party(doctype, display_name, company)
+	if not name:
+		name = (
+			get_facility_customer(company)
+			if doctype == "Customer"
+			else get_facility_supplier(company)
+		)
+	display_field = "customer_name" if doctype == "Customer" else "supplier_name"
+	return {
+		"name": name,
+		display_field: display_name,
+		"doctype": doctype,
+		"company": company,
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def lookup_customer(company: str | None = None):
+	"""Return the facility's default ``Cash Patient`` Customer."""
+	resolved_company = _resolve_company(company)
+	ensure_facility_erp_setup(resolved_company)
+	return _party_lookup("Customer", CASH_PATIENT_NAME, resolved_company)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def lookup_supplier(company: str | None = None):
+	"""Return the facility's ``HealthBuk Refund Vendor`` Supplier."""
+	resolved_company = _resolve_company(company)
+	ensure_facility_erp_setup(resolved_company)
+	return _party_lookup("Supplier", REFUND_VENDOR_NAME, resolved_company)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def lookup_mode_of_payment(company: str | None = None, mode_of_payment: str | None = None):
+	"""Return shared Modes of Payment with this facility's account rows."""
+	resolved_company = _resolve_company(company)
+	ensure_company_mode_of_payment_accounts(resolved_company)
+	rows = get_facility_mode_accounts(resolved_company)
+	if mode_of_payment:
+		for row in rows:
+			if row["name"] == mode_of_payment:
+				return row
+		return None
+	return rows
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_lookups(company: str | None = None):
+	"""Return every master value HealthManager needs to post documents."""
+	resolved_company = _resolve_company(company)
+	ensure_facility_erp_setup(resolved_company)
+	ensure_shared_revenue_items()
+	ensure_integration_id_fields()
+
+	customer = _party_lookup("Customer", CASH_PATIENT_NAME, resolved_company)
+	supplier = _party_lookup("Supplier", REFUND_VENDOR_NAME, resolved_company)
+	modes = get_facility_mode_accounts(resolved_company)
+	return {
+		"company": resolved_company,
+		"customer": customer,
+		"supplier": supplier,
+		"cash_patient": customer,
+		"refund_vendor": supplier,
+		"modes_of_payment": modes,
+		"service_items": get_shared_service_items(),
+		"default_item_group": PRODUCT_ITEM_GROUP,
+		"default_uom": PRODUCT_UOM,
+		"default_cost_center": frappe.db.get_value("Company", resolved_company, "cost_center"),
+	}

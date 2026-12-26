@@ -10,9 +10,13 @@ Do not drop or blindly replace:
 - `erpnext/healthbuk_modules.py` — selectable modules, module support map, facility module validation
 - `erpnext/healthbuk_doctype_registry.py` — classification of all installed non-child DocTypes
 - `erpnext/healthbuk_install.py` — roles, custom permission matrix, optional template fields, boot cache clearing
+- `erpnext/healthbuk_integration.py` — facility integration account/API keys
+- `erpnext/healthbuk_erp_setup.py` — HealthManager sync fields, shared revenue items/item groups, product defaults, Modes of Payment and per-facility Cash Patient / Refund Vendor
+- `erpnext/healthbuk_erp_api.py` — whitelisted HealthManager sync endpoints (idempotent create/submit and lookups)
 - `erpnext/setup/doctype/facility_module/` — child table for Facility `enabled_modules`
 - `erpnext/patches/v17_0/setup_healthbuk_tenancy.py`
 - `erpnext/patches/v17_0/align_healthbuk_facility_setup.py`
+- `erpnext/patches/v17_0/setup_healthbuk_erp_integration.py`
 - `erpnext/tests/test_healthbuk_tenancy.py`
 - `erpnext/tests/test_healthbuk_deployment.py`
 
@@ -192,7 +196,7 @@ Preserve these hooks and merge upstream additions without replacing our list ent
 - `after_migrate`: list including territory restriction + `erpnext.healthbuk_install.after_migrate`
 - `extend_bootinfo`: list including existing ERPNext hooks + tenancy extend_bootinfo
 - `doc_events["*"]["validate"]`: tenancy policy first, then upstream hooks
-- `doc_events["Company"]["on_update"]`: clear caches, seed designations, assign facility admin
+- `doc_events["Company"]["on_update"]`: clear caches, seed designations, assign facility admin, sync module roles, sync integration account, create facility ERP sync masters (`Cash Patient`, `HealthBuk Refund Vendor`, Mode of Payment Account rows)
 - `doc_events["User"]`: employee role validation, after_insert user policy, on_update hooks + user cache clear
 - `Item/Customer/Supplier/Price List` validate allowed companies
 - `after_install` calls `ensure_healthbuk_setup`
@@ -229,6 +233,7 @@ Preserve on `Company`:
 - `ensure_superadmin()` cloud normalization
 - `after_migrate()` calls same sync path and clears `bootinfo`
 - patch `align_healthbuk_facility_setup` drops legacy unique indexes, backfills company ownership, copies designations
+- `healthbuk_erp_setup.ensure_erp_integration_setup()` (called by install/after_migrate and patch `setup_healthbuk_erp_integration`) adds `integration_id` custom fields on Sales Invoice/Payment Entry/Purchase Invoice/Item/Cost Center, seeds shared revenue Item Groups/service Items (`General Bill`, `Medication Bill`, `Lab Bill`, `Radiology Bill`, `Deposit`, `Debt Recovery`), product Items Group/UOM defaults (`Products`, `Nos`), shared Modes of Payment (`Cash`, `Bank`, `Mobile Money`, `Cheque`), per-company Mode of Payment Account rows and per-facility restricted `Cash Patient` Customer / `HealthBuk Refund Vendor` Supplier
 
 Never edit applied patches; add new migration patches for new changes.
 
