@@ -19,7 +19,7 @@ A Docker stack with these containers:
 | `websocket` | realtime updates (Socket.IO) |
 | `queue-long` / `queue-short` | background workers |
 | `scheduler` | runs scheduled jobs |
-| `db` | MariaDB 11.8 - the database |
+| `db` | PostgreSQL 15 - the database |
 | `redis-cache` / `redis-queue` | caches and job queue |
 
 The site inside is called `frontend`. The ERPNext code comes from the `healthy-erp` folder and is
@@ -87,9 +87,9 @@ On a machine with internet access:
 
 ```powershell
 docker pull frappe/erpnext:develop
-docker pull mariadb:11.8
+docker pull postgres:15.17
 docker pull redis:6.2-alpine
-docker save -o healthbuk-images.tar frappe/erpnext:develop mariadb:11.8 redis:6.2-alpine
+docker save -o healthbuk-images.tar frappe/erpnext:develop postgres:15.17 redis:6.2-alpine
 ```
 
 Copy `healthbuk-images.tar` to the client PC, then:
@@ -120,6 +120,14 @@ Wait for `Current Site set to frontend`. If it exits with an error instead, fix 
 `.\healthbuk-up.ps1` again (site creation retries as long as the site folder does not exist).
 
 Then open <http://localhost:8080>. Login: **Administrator / admin**.
+
+The site is installed directly from the mounted `healthy-erp` code, so its schema, patches
+and HealthBuk hooks are in place from the start. The mounted repo has no built frontend
+assets, so run `.\healthbuk-migrate.ps1`, `.\healthbuk-build.ps1` and `.\healthbuk-restart.ps1`
+**once after the first start**. Without `bench build` the erpnext bundle 404s and the desk
+throws errors like `Invalid expression set in filter ...` on unstyled pages. If you instead
+get a 500 on first login (`SessionBootFailed` / `column ... does not exist`), the site was
+created without the mounted code - the same migrate step brings it in sync.
 
 ## 6. Secure and configure the site
 
@@ -197,6 +205,16 @@ Updating a client installation:
 - **`create-site` "succeeded" but the site is broken**: the override makes it fail loudly now.
   Check `docker logs frappe_docker-create-site-1` and run `.\healthbuk-up.ps1` again after fixing.
 - **Port already in use**: pick another port with `.\healthbuk-set-url.ps1 -Url healthbuk.local -Port 9090`.
+- **Dashboard 500 / `SessionBootFailed` / `column "is_platform_facility" does not exist`**:
+  the site schema is older than the mounted code. Run `.\healthbuk-migrate.ps1` once.
+- **`migrate` fails with `InFailedSqlTransaction`**: a patch failed mid-transaction - Postgres
+  aborts the whole transaction on any failed statement. The failing patch is named in
+  `docker logs frappe_docker-backend-1`; fix it and re-run migrate - already-applied patches
+  are skipped, so it resumes where it stopped.
+- **`Invalid expression set in filter ...` toasts, unstyled desk, or 404 on
+  `erpnext.bundle.*.js`**: the mounted repo's frontend assets were never built (or
+  `sites/assets/assets.json` has stale hashes from the image). Run `.\healthbuk-build.ps1`,
+  then `.\healthbuk-restart.ps1`.
 - **Docker Desktop slow / out of memory**: raise the WSL memory limit in `%UserProfile%\.wslconfig`.
 - **Everything broken, start over**: `.\healthbuk-down.ps1`, then
   `docker volume rm frappe_docker_sites frappe_docker_db-data`, then `.\healthbuk-up.ps1`

@@ -19,7 +19,7 @@ A Docker stack with these containers:
 | `websocket` | realtime updates (Socket.IO) |
 | `queue-long` / `queue-short` | background workers |
 | `scheduler` | runs scheduled jobs |
-| `db` | MariaDB 11.8 - the database |
+| `db` | PostgreSQL 15 - the database |
 | `redis-cache` / `redis-queue` | caches and job queue |
 
 The site inside is called `frontend`. The ERPNext code comes from this `healthy-erp` repo and is
@@ -88,8 +88,8 @@ If the folders are not side by side, copy `.env.example` to `.env` and set
 On a machine with internet access:
 
 ```bash
-docker pull frappe/erpnext:develop mariadb:11.8 redis:6.2-alpine
-docker save -o healthbuk-images.tar frappe/erpnext:develop mariadb:11.8 redis:6.2-alpine
+docker pull frappe/erpnext:develop postgres:15.17 redis:6.2-alpine
+docker save -o healthbuk-images.tar frappe/erpnext:develop postgres:15.17 redis:6.2-alpine
 ```
 
 Copy `healthbuk-images.tar` to the server, then:
@@ -117,6 +117,14 @@ Wait for `Current Site set to frontend`. If it exits with an error instead, fix 
 `./healthbuk-compose.sh up -d` again (site creation retries as long as the site folder does not exist).
 
 Then open <http://localhost:8080>. Login: **Administrator / admin**.
+
+The site is installed directly from the mounted `healthy-erp` code, so its schema, patches
+and HealthBuk hooks are in place from the start. The mounted repo has no built frontend
+assets, so run the update sequence in section 10 **once after the first start** (migrate +
+build + restart). Without `bench build` the erpnext bundle 404s and the desk throws errors
+like `Invalid expression set in filter ...` on unstyled pages. If you instead get a 500 on
+first login (`SessionBootFailed` / `column ... does not exist`), the site was created
+without the mounted code - the same migrate step brings it in sync.
 
 ## 6. Secure and configure the site
 
@@ -193,6 +201,17 @@ Update sequence (after `git fetch` + `git switch` of the new release in `healthy
 
 - **Fedora / RHEL / SELinux**: add `:z` to the bind mount in `compose.local.yml`
   (`.../healthy-erp:/home/frappe/frappe-bench/apps/erpnext:z`) or relax SELinux for the mount.
+- **Dashboard 500 / `SessionBootFailed` / `column "is_platform_facility" does not exist`**:
+  the site schema is older than the mounted code. Run
+  `./healthbuk-compose.sh exec -T backend bench --site frontend migrate` (section 10).
+- **`migrate` fails with `InFailedSqlTransaction`**: a patch failed mid-transaction -
+  Postgres aborts the whole transaction on any failed statement. The failing patch is named
+  in `./healthbuk-compose.sh logs backend`; fix it and re-run migrate - already-applied
+  patches are skipped, so it resumes where it stopped.
+- **`Invalid expression set in filter ...` toasts, unstyled desk, or 404 on
+  `erpnext.bundle.*.js`**: the mounted repo's frontend assets were never built (or
+  `sites/assets/assets.json` has stale hashes from the image). Run the build step of
+  section 10 (`bench build --app erpnext`), then restart the frontend and clear the cache.
 - **Permission errors in the `sites` volume**: containers run as uid 1000 (`frappe`). If the mounted
   repo is not readable by others, `chmod -R a+r` it.
 - **Backend logs a database connection error**: `./healthbuk-compose.sh ps` - `db` must be running

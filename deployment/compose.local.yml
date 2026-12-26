@@ -108,6 +108,19 @@ services:
     image: frappe/erpnext:develop
     # -e so a failed `bench new-site` actually fails this container
     # (pwd.yml uses plain `bash -c`, which hides the error).
+    # The fork MUST be mounted here too: without it the site is installed from
+    # upstream erpnext and boots against HealthBuk code that queries columns
+    # the stock schema lacks (e.g. Company.is_platform_facility -> the site
+    # 500s with SessionBootFailed until a migrate runs).
+    environment:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+    volumes:
+      - *app-mount
+      - erpnext-node-modules:/home/frappe/frappe-bench/apps/erpnext/node_modules
+      - erpnext-banking-node-modules:/home/frappe/frappe-bench/apps/erpnext/banking/node_modules
+      - erpnext-islands-node-modules:/home/frappe/frappe-bench/apps/erpnext/islands/node_modules
     entrypoint: ["bash", "-ec"]
 
   db:

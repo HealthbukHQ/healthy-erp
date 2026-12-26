@@ -219,6 +219,16 @@ class TestHealthBukErpSetup(ERPNextTestSuite):
 		self.assertEqual(frappe.db.get_value("Item", {"integration_id": tag}, "name"), category)
 		self.assertFalse(frappe.db.exists("Item", f"HealthBuk Service - {category}"))
 
+	def test_align_patch_index_drop_does_not_poison_transaction(self):
+		from erpnext.patches.v17_0.align_healthbuk_facility_setup import _drop_unique_index
+
+		# On Postgres a failed DDL aborts the whole transaction, so the old
+		# MySQL-only ALTER TABLE ... DROP INDEX poisoned every later query in
+		# the patch (InFailedSqlTransaction). Both backends must survive this,
+		# and the transaction must still be usable afterwards.
+		_drop_unique_index("tabDoes Not Exist", "nope")
+		self.assertTrue(frappe.db.exists("DocType", "Company"))
+
 	def test_patch_disables_duplicate_untagged_service_item(self):
 		category = "Deposit"
 		tag = service_item_integration_id(category)
