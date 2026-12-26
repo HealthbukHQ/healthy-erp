@@ -221,9 +221,11 @@ def _prepare_item_payload(payload: dict, company: str):
 
 	item_group = (payload.get("item_group") or PRODUCT_ITEM_GROUP).strip()
 	if not frappe.db.exists("Item Group", item_group):
-		parent = (
-			PRODUCT_ITEM_GROUP if frappe.db.exists("Item Group", PRODUCT_ITEM_GROUP) else ROOT_ITEM_GROUP
-		)
+		# Nested set rejects a child under a leaf node, so only nest under
+		# "Products" when it is actually a group node.
+		parent = ROOT_ITEM_GROUP
+		if frappe.db.exists("Item Group", {"name": PRODUCT_ITEM_GROUP, "is_group": 1}):
+			parent = PRODUCT_ITEM_GROUP
 		ensure_item_group(item_group, parent_item_group=parent, is_group=0)
 	payload["item_group"] = item_group
 
