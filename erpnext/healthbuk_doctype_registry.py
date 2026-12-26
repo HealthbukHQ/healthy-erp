@@ -132,6 +132,11 @@ FACILITY_DIRECT_DOCTYPES = {
 	'Warehouse',
 	'Warranty Claim',
 	'Work Order',
+	'Cheque Print Template',
+	'Finance Book',
+	'Payment Terms Template',
+	'Fiscal Year',
+	'Mode of Payment',
 }
 
 # Masters restricted per facility through Company Restriction.
@@ -289,7 +294,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Calendar View',
 	'Campaign',
 	'Chart of Accounts Importer',
-	'Cheque Print Template',
 	'Client Script',
 	'Code List',
 	'Color',
@@ -353,9 +357,7 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Employee Group',
 	'Error Log',
 	'File Blob',
-	'Finance Book',
 	'Financial Report Template',
-	'Fiscal Year',
 	'Flow Agent',
 	'Flow Agent Memory',
 	'Flow Knowledge Base',
@@ -407,7 +409,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Market Segment',
 	'Milestone',
 	'Milestone Tracker',
-	'Mode of Payment',
 	'Module Def',
 	'Module Onboarding',
 	'Module Profile',
@@ -439,7 +440,6 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Patch Log',
 	'Payment Reconciliation',
 	'Payment Term',
-	'Payment Terms Template',
 	'Pegged Currencies',
 	'Permission Inspector',
 	'Permission Log',
@@ -566,3 +566,64 @@ SHARED_PLATFORM_DOCTYPES = {
 	'Workstation Operating Component',
 	'Workstation Type',
 }
+
+# D5 Setup split: platform-only (read-only for facilities) versus
+# facility-owned records (each facility manages its own).
+PLATFORM_ONLY_SETUP_DOCTYPES = frozenset(
+	{
+		"Account Category",
+		"Accounting Dimension",
+		"Accounts Settings",
+		"Currency",
+		"Currency Exchange",
+		"Currency Exchange Settings",
+		"Financial Report Template",
+		"Subscription Settings",
+		"Tax Category",
+		"Tax Withholding Group",
+	}
+)
+
+FACILITY_OWNED_SETUP_DOCTYPES = frozenset(
+	{
+		"Cheque Print Template",
+		"Cost Center",
+		"Dunning Type",
+		"Finance Book",
+		"Fiscal Year",
+		"Journal Entry Template",
+		"Lower Deduction Certificate",
+		"Mode of Payment",
+		"Payment Terms Template",
+	}
+)
+
+# These facility-owned setup DocTypes have no single `company` link. Their
+# scope comes from the existing per-company child table (field, child DocType).
+FACILITY_CHILD_SCOPED_SETUP_DOCTYPES = {
+	"Fiscal Year": ("companies", "Fiscal Year Company"),
+	"Mode of Payment": ("accounts", "Mode of Payment Account"),
+}
+
+# Organization/setup records Facility Admin manages without ERPNext business roles.
+FACILITY_ADMIN_SETUP_DOCTYPES = FACILITY_OWNED_SETUP_DOCTYPES | frozenset(
+	{
+		"Authorization Rule",
+		"Branch",
+		"Call Log",
+		"Department",
+		"Designation",
+		"Email Digest",
+		"Holiday List",
+		"Transaction Deletion Record",
+	}
+)
+
+# Transactional/business records use ERPNext standard DocPerm, not Custom DocPerm.
+FACILITY_BUSINESS_DOCTYPES = (
+	set(FACILITY_DIRECT_DOCTYPES)
+	| set(FACILITY_RESTRICTED_DOCTYPES)
+	| set(FACILITY_CONTACT_DOCTYPES)
+	| set(FACILITY_LINK_DOCTYPES)
+	| set(FACILITY_REFERENCE_DOCTYPES)
+) - set(FACILITY_ADMIN_SETUP_DOCTYPES)

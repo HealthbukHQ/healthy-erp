@@ -7,14 +7,12 @@ The platform superadmin chooses which ERPNext modules a Facility (Company)
 may use.  ``Accounts`` is offered by default but can be removed.  Everything
 outside ``SELECTABLE_MODULES`` is base infrastructure and is always present.
 
-The check is deliberately split in two:
-
-* ``facility_allows_doctype`` tells whether a Facility may use the module a
-  DocType belongs to.  Supporting masters that an enabled module needs
-  (Customer, Supplier, Item, taxes, payment terms, ...) remain reachable even
-  when the module that owns them is switched off.
-* The tenancy layer in :mod:`erpnext.healthbuk_tenancy` turns these answers
-  into SQL query criteria, document permission checks and request guards.
+D1 module rule: a module-owned item is available when at least one enabled
+module owns it or brings the user to it, and shared masters that other modules
+need (Customer, Supplier, Item, taxes, payment terms, ...) remain reachable even
+when the module that owns them is switched off.  The tenancy layer in
+:mod:`erpnext.healthbuk_tenancy` turns these answers into SQL query criteria,
+document permission checks, request guards and menu/boot filtering.
 """
 
 from __future__ import annotations
@@ -25,23 +23,135 @@ from erpnext.healthbuk import is_self_hosted
 
 SELECTABLE_MODULES = (
 	"Accounts",
-	"Assets",
 	"Buying",
-	"CRM",
-	"Integrations",
-	"Maintenance",
-	"Manufacturing",
-	"Projects",
-	"Quality Management",
 	"Selling",
 	"Stock",
-	"Subcontracting",
-	"Support",
-	"Telephony",
+	"Manufacturing",
+	"Projects",
+	"Assets",
+	"Quality Management",
 )
 
 SELECTABLE_MODULE_SET = frozenset(SELECTABLE_MODULES)
 DEFAULT_FACILITY_MODULES = ("Accounts",)
+
+# Modules that are no longer offered by the facility picker and whose
+# business DocTypes are blocked for every facility.  They can be reopened
+# later by changing this set and the picker.
+NON_SELECTABLE_BUSINESS_MODULES = frozenset(
+	{
+		"CRM",
+		"EDI",
+		"ERPNext Integrations",
+		"Integrations",
+		"Maintenance",
+		"Subcontracting",
+		"Support",
+		"Telephony",
+	}
+)
+
+# Base-module items have no selectable module owner.  Keep only platform/UI
+# essentials open to facilities; reports and other base pages stay blocked
+# (the Setup menu allow-list is applied separately in healthbuk_tenancy).
+BASE_MODULE_ALLOWED_PAGES = frozenset(
+	{"dashboard-view", "desktop", "notifications", "profile", "search"}
+)
+BASE_MODULE_ALLOWED_REPORTS: frozenset[str] = frozenset()
+BASE_MODULE_ALLOWED_WORKSPACES = frozenset({"Home"})
+
+# Standard ERPNext roles a facility admin/user receives for each enabled module.
+# Every role here is inside ``FACILITY_ROLE_CEILING``.
+MODULE_STANDARD_ROLES = {
+	"Accounts": {
+		"admin": ("Accounts Manager", "Accounts User"),
+		"user": ("Accounts User",),
+	},
+	"Buying": {
+		"admin": ("Purchase Manager", "Purchase Master Manager", "Purchase User"),
+		"user": ("Purchase User",),
+	},
+	"Selling": {
+		"admin": ("Sales Manager", "Sales Master Manager", "Sales User"),
+		"user": ("Sales User",),
+	},
+	"Stock": {
+		"admin": ("Stock Manager", "Stock User", "Item Manager"),
+		"user": ("Stock User",),
+	},
+	"Manufacturing": {
+		"admin": ("Manufacturing Manager", "Manufacturing User"),
+		"user": ("Manufacturing User",),
+	},
+	"Projects": {
+		"admin": ("Projects Manager", "Projects User"),
+		"user": ("Projects User",),
+	},
+	"Assets": {
+		"admin": ("Assets Manager", "Assets User"),
+		"user": ("Assets User",),
+	},
+	"Quality Management": {
+		"admin": ("Quality Manager", "Quality User"),
+		"user": ("Quality User",),
+	},
+}
+
+# Pages, reports and workspaces owned by more than one selectable module.
+# A shared item stays available as long as any owning module is enabled.
+SHARED_ITEM_MODULES = {
+	# Verified against the installed Page/Report/Workspace data: each target
+	# keeps its own module plus every selectable module whose workspace,
+	# sidebar or core DocType flow brings the user to it.
+	"doctype": {},
+	"page": {
+		"permission-manager": frozenset({"Core", "Setup", "Users"}),
+		"point-of-sale": frozenset({"Accounts", "Selling"}),
+		"sales-funnel": frozenset({"CRM", "Selling"}),
+	},
+	"report": {
+		"Accounts Payable": frozenset({"Accounts", "Buying"}),
+		"Accounts Payable Summary": frozenset({"Accounts", "Buying"}),
+		"Accounts Receivable": frozenset({"Accounts", "Selling"}),
+		"Accounts Receivable Summary": frozenset({"Accounts", "Selling"}),
+		"Address And Contacts": frozenset({"Buying", "Selling"}),
+		"Asset Depreciation Ledger": frozenset({"Accounts", "Assets"}),
+		"Asset Depreciations and Balances": frozenset({"Accounts", "Assets"}),
+		"Audit System Hooks": frozenset({"Build", "Custom"}),
+		"BOM Search": frozenset({"Manufacturing", "Stock"}),
+		"Billed Items To Be Received": frozenset({"Accounts", "Buying"}),
+		"Customer Credit Balance": frozenset({"Accounts", "Selling"}),
+		"Database Storage Usage By Tables": frozenset({"Core", "System"}),
+		"Document Share Report": frozenset({"Core", "Users"}),
+		"Electronic Invoice Register": frozenset({"Accounts", "Regional"}),
+		"Gross Profit": frozenset({"Accounts", "Selling"}),
+		"IRS 1099": frozenset({"Accounts", "Regional"}),
+		"Item Wise Consumption": frozenset({"Buying", "Stock"}),
+		"Item-wise Purchase Register": frozenset({"Accounts", "Buying"}),
+		"Item-wise Sales Register": frozenset({"Accounts", "Selling"}),
+		"Items To Be Requested": frozenset({"Buying", "Stock"}),
+		"Maintenance Schedules": frozenset({"Maintenance", "Quality Management"}),
+		"Permitted Documents For User": frozenset({"Core", "Users"}),
+		"Prepared Report Analytics": frozenset({"Core", "System"}),
+		"Purchase Invoice Trends": frozenset({"Accounts", "Buying"}),
+		"Purchase Receipt Trends": frozenset({"Buying", "Stock"}),
+		"Purchase Register": frozenset({"Accounts", "Buying"}),
+		"Quality Inspection Summary": frozenset({"Manufacturing", "Quality Management"}),
+		"Received Items To Be Billed": frozenset({"Accounts", "Buying"}),
+		"Sales Analytics": frozenset({"CRM", "Selling"}),
+		"Sales Invoice Trends": frozenset({"Accounts", "Selling"}),
+		"Sales Partners Commission": frozenset({"Accounts", "Selling"}),
+		"Sales Register": frozenset({"Accounts", "Selling"}),
+		"Subcontracted Items To Be Delivered": frozenset({"Manufacturing", "Subcontracting"}),
+		"Subcontracted Raw Materials To Be Received": frozenset({"Manufacturing", "Subcontracting"}),
+		"Subcontracting Inward Order Summary": frozenset({"Manufacturing", "Subcontracting"}),
+		"Supplier Ledger Summary": frozenset({"Accounts", "Buying"}),
+		"UAE VAT 201": frozenset({"Accounts", "Regional"}),
+		"User Doctype Permissions": frozenset({"Core", "Users"}),
+		"VAT Audit Report": frozenset({"Accounts", "Regional"}),
+	},
+	"workspace": {},
+}
 
 # Masters/configuration that a module needs even if the module owning the
 # master is disabled.  Example: an Accounts-only facility can still create
@@ -260,6 +370,124 @@ def get_doctype_module(doctype: str) -> str | None:
 		return None
 
 
+def _item_modules_map(item_type: str) -> dict[str, str]:
+	doctype = {"page": "Page", "report": "Report", "workspace": "Workspace"}.get(item_type)
+	if not doctype:
+		return {}
+	cache = _cache()
+	key = f"module_map::{item_type}"
+	if key in cache:
+		return cache[key]
+	try:
+		rows = frappe.get_all(
+			doctype,
+			fields=["name", "module"],
+			limit_page_length=0,
+			ignore_permissions=True,
+		)
+		mapping = {row.name: row.module for row in rows if row.module}
+	except Exception:
+		mapping = {}
+	cache[key] = mapping
+	return mapping
+
+
+def get_owning_modules(item_type: str, name: str) -> set[str]:
+	"""Return the modules that own a DocType, page, report or workspace."""
+	item_type = (item_type or "").lower()
+	if item_type == "doc_type":
+		item_type = "doctype"
+	if not name or item_type not in SHARED_ITEM_MODULES:
+		return set()
+	cache = _cache()
+	key = f"owners::{item_type}::{name}"
+	if key in cache:
+		return set(cache[key])
+	modules = set()
+	module = (
+		get_doctype_module(name)
+		if item_type == "doctype"
+		else _item_modules_map(item_type).get(name)
+	)
+	if module:
+		modules.add(module)
+	modules.update(SHARED_ITEM_MODULES[item_type].get(name, ()))
+	result = {module for module in modules if module}
+	cache[key] = frozenset(result)
+	return set(result)
+
+
+def _is_shared_support_doctype(doctype: str, owners: set[str]) -> bool:
+	"""Whether another module brings users to ``doctype`` as a shared master."""
+	for module in SUPPORT_DOCTYPES_BY_MODULE:
+		if module in owners:
+			continue
+		if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(module, ()):
+			return True
+	return False
+
+
+def base_module_item_allowed(item_type: str, name: str | None) -> bool:
+	"""Base/Setup-owned items stay closed unless explicitly allow-listed."""
+	item_type = (item_type or "").lower()
+	if item_type == "page":
+		return bool(name) and name in BASE_MODULE_ALLOWED_PAGES
+	if item_type == "report":
+		return bool(name) and name in BASE_MODULE_ALLOWED_REPORTS
+	if item_type == "workspace":
+		return bool(name) and name in BASE_MODULE_ALLOWED_WORKSPACES
+	return False
+
+
+def facility_supports_module(module: str | None, modules: set[str]) -> bool:
+	"""D1 rule for an item whose owning module is known."""
+	if not module:
+		return True
+	if module in SELECTABLE_MODULE_SET:
+		return module in modules
+	if module in NON_SELECTABLE_BUSINESS_MODULES:
+		return False
+	# Setup, System and other base infrastructure follow the Setup rules.
+	return True
+
+
+def get_required_module_roles(modules: set[str], is_admin: bool, is_user: bool) -> set[str]:
+	roles = set()
+	for module in modules or ():
+		mapping = MODULE_STANDARD_ROLES.get(module)
+		if not mapping:
+			continue
+		if is_admin:
+			roles.update(mapping["admin"])
+		elif is_user:
+			roles.update(mapping["user"])
+	return roles
+
+
+def facility_supports_item(
+	item_type: str,
+	name: str,
+	company: str | None = None,
+	modules: set[str] | None = None,
+) -> bool:
+	"""D1 rule for a page, report or workspace (and generic module items)."""
+	item_type = (item_type or "").lower()
+	if item_type == "doc_type":
+		item_type = "doctype"
+	if item_type == "doctype":
+		return facility_supports_doctype(name, company, modules)
+	if modules is None:
+		modules = get_facility_modules(company)
+	owners = get_owning_modules(item_type, name)
+	if not owners:
+		return True
+	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
+		return bool(owners.intersection(modules))
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		return False
+	return base_module_item_allowed(item_type, name)
+
+
 def can_manage_facility_modules(user: str | None = None) -> bool:
 	user = user or frappe.session.user
 	if not user or user == "Guest":
@@ -330,19 +558,42 @@ def get_facilities_with_module(module: str, companies=None) -> set[str]:
 	return {company for company, modules in modules_by_company.items() if module in modules}
 
 
-def facility_supports_doctype(doctype: str, company: str, modules: set[str] | None = None) -> bool:
-	"""Whether ``company`` may use ``doctype`` under its enabled modules."""
-	module = get_doctype_module(doctype)
-	if not module or module not in SELECTABLE_MODULE_SET:
+def facility_supports_doctype_for_modules(doctype: str, modules: set[str]) -> bool:
+	"""Pure D1 check for a DocType against a set of enabled modules."""
+	if not doctype:
 		return True
+	owners = get_owning_modules("doctype", doctype)
+	if not owners:
+		return True
+	if any(owner in SELECTABLE_MODULE_SET for owner in owners):
+		if owners.intersection(modules):
+			return True
+		if _is_shared_support_doctype(doctype, owners):
+			return True
+		for enabled in modules:
+			if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(enabled, ()):
+				return True
+		return False
+	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
+		if _is_shared_support_doctype(doctype, owners):
+			return True
+		for enabled in modules:
+			if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(enabled, ()):
+				return True
+		return False
+	return True
+
+
+def facility_supports_doctype(doctype: str, company: str, modules: set[str] | None = None) -> bool:
+	"""Whether ``company`` may use ``doctype`` under its enabled modules.
+
+	This is the single D1 entry point for DocType checks: shared masters stay
+	open, otherwise an enabled module must own the DocType or bring the user to
+	it through its support list.
+	"""
 	if modules is None:
 		modules = get_facility_modules(company)
-	if module in modules:
-		return True
-	for enabled in modules:
-		if doctype in SUPPORT_DOCTYPES_BY_MODULE.get(enabled, ()):
-			return True
-	return False
+	return facility_supports_doctype_for_modules(doctype, modules)
 
 
 def facility_has_module(module: str | None, company: str | None) -> bool:
@@ -378,19 +629,23 @@ def validate_facility_modules(doc, method=None):
 		doc.append("enabled_modules", {"module_name": "Accounts"})
 
 	previous = doc.get_doc_before_save()
+	before_modules = (
+		{row.module_name for row in previous.get("enabled_modules") or []} if previous else set()
+	)
+	after_modules = {row.module_name for row in doc.get("enabled_modules") or []}
 	if (
 		not doc.is_new()
 		and previous
 		and not can_manage_facility_modules(frappe.session.user)
 		and not getattr(frappe.flags, "healthbuk_skip_module_auth", False)
 	):
-		before = {row.module_name for row in previous.get("enabled_modules") or []}
-		after = {row.module_name for row in doc.get("enabled_modules") or []}
-		if before != after:
+		if before_modules != after_modules:
 			frappe.throw(
 				frappe._("Only the HealthBuk superadmin can change a facility's modules."),
 				frappe.PermissionError,
 			)
+	if doc.is_new() or before_modules != after_modules:
+		doc.flags.healthbuk_modules_changed = True
 
 
 def get_enabled_modules_for_companies(companies) -> set[str]:

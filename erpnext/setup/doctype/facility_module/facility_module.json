@@ -14,6 +14,7 @@
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Module",
+   "link_filters": "[[\"Module Def\", \"name\", \"in\", [\"Accounts\", \"Buying\", \"Selling\", \"Stock\", \"Manufacturing\", \"Projects\", \"Assets\", \"Quality Management\"]]]",
    "options": "Module Def",
    "reqd": 1
   }

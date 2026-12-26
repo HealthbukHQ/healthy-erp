@@ -4,6 +4,17 @@
 frappe.provide("erpnext.company");
 
 // Static filters (is_group / disabled / warehouse_type) live in the fields' link_filters.
+const HEALTHBUK_MODULE_OPTIONS = [
+	"Accounts",
+	"Buying",
+	"Selling",
+	"Stock",
+	"Manufacturing",
+	"Projects",
+	"Assets",
+	"Quality Management",
+];
+
 const WAREHOUSE_DEFAULT_FIELDS = [
 	"default_warehouse",
 	"sample_retention_warehouse",
@@ -40,6 +51,14 @@ frappe.ui.form.on("Company", {
 	},
 	setup: function (frm) {
 		frm.__rename_queue = "long";
+
+		frm.set_query("module_name", "enabled_modules", function () {
+			return {
+				filters: {
+					name: ["in", HEALTHBUK_MODULE_OPTIONS],
+				},
+			};
+		});
 
 		frm.set_query("parent_company", function () {
 			return {

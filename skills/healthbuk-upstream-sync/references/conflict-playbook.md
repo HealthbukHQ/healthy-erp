@@ -88,6 +88,8 @@ Preserve:
 - `Department` root `All Departments` shared link compatibility
 - platform-only internal logs (e.g. `Activity Log` via `ignore_permissions=True`) allowed while external API reads/writes denied
 - `QUERY` treated as read in request guards
+- D1 module rule (8 selectable modules; enabled selectable modules get full ERPNext behavior; shared items allowed when any selectable owner enabled; support-list masters stay open; `NON_SELECTABLE_BUSINESS_MODULES` are blocked for every facility) — preserve the explicit non-selectable block and do not restore broad blocking for selectable/enabled modules
+- business DocTypes have no Custom DocPerm overrides; do not bring back facility Custom DocPerm rows for them
 
 ## Migrations / patches
 

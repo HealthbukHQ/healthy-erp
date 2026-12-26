@@ -322,6 +322,10 @@ doc_events = {
 			"erpnext.healthbuk_tenancy.clear_user_caches",
 		],
 	},
+	"User Permission": {
+		"after_insert": "erpnext.healthbuk_tenancy.sync_user_module_roles_from_permission",
+		"on_update": "erpnext.healthbuk_tenancy.sync_user_module_roles_from_permission",
+	},
 	"Communication": {
 		"on_update": [
 			"erpnext.support.doctype.service_level_agreement.service_level_agreement.on_communication_update",
@@ -363,6 +367,7 @@ doc_events = {
 			"erpnext.healthbuk_tenancy.clear_company_caches",
 			"erpnext.healthbuk_tenancy.seed_facility_designations",
 			"erpnext.healthbuk_tenancy.assign_facility_admin",
+			"erpnext.healthbuk_tenancy.sync_company_module_roles",
 		],
 	},
 	"Address": {
