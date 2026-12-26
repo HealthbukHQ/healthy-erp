@@ -4,10 +4,15 @@
 import uuid
 
 import frappe
-from frappe.tests import IntegrationTestCase
+from frappe.permissions import add_user_permission
+from frappe.utils import getdate, today
 
 from erpnext.healthbuk_erp_api import (
+	create_cost_center,
 	create_item,
+	create_payment_entry,
+	create_purchase_invoice,
+	create_sales_invoice,
 	find_document,
 	get_lookups,
 	lookup_customer,
@@ -16,41 +21,115 @@ from erpnext.healthbuk_erp_api import (
 )
 from erpnext.healthbuk_erp_setup import (
 	CASH_PATIENT_NAME,
+	EXPENSE_CATEGORIES,
 	INTEGRATION_FIELDS,
 	MODES_OF_PAYMENT,
 	PRODUCT_ITEM_GROUP,
 	PRODUCT_UOM,
 	REFUND_VENDOR_NAME,
 	REVENUE_CATEGORIES,
-	ensure_erp_integration_setup,
+	SERVICE_ITEM_CATEGORIES,
+	_valid_payment_account,
 	ensure_facility_erp_setup,
+	ensure_integration_id_fields,
+	ensure_shared_revenue_items,
+	ensure_shared_service_items,
+	ensure_uom,
 	find_facility_party,
+	get_shared_service_items,
 )
+from erpnext.healthbuk_install import FACILITY_USER_ROLE
+from erpnext.tests.utils import ERPNextTestSuite
 
-ARENA = "Arena Hospital"
+COMPANY = "HB ERP Test Facility"
+ABBR = "HBE"
 
 
-class TestHealthBukErpSetup(IntegrationTestCase):
-	@classmethod
-	def setUpClass(cls):
-		super().setUpClass()
-		if not frappe.db.exists("Company", ARENA):
-			frappe.get_doc(
-				{
-					"doctype": "Company",
-					"company_name": ARENA,
-					"abbr": "AH",
-					"default_currency": "GHS",
-					"country": "Ghana",
-					"chart_of_accounts": "Standard",
-					"create_chart_of_accounts_based_on": "Standard Template",
-					"enabled_modules": [{"module_name": "Accounts"}],
-				}
-			).insert(ignore_permissions=True)
-
+class TestHealthBukErpSetup(ERPNextTestSuite):
 	def setUp(self):
-		ensure_erp_integration_setup()
-		ensure_facility_erp_setup(ARENA)
+		super().setUp()
+		self.company = self._create_company(COMPANY, ABBR)
+		ensure_integration_id_fields()
+		ensure_shared_revenue_items()
+		ensure_facility_erp_setup(self.company)
+		self._ensure_fiscal_year(self.company)
+		self.integration_user = self._make_integration_user(self.company)
+
+	def _create_company(self, name, abbr):
+		if frappe.db.exists("Company", name):
+			return name
+		return frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": name,
+				"abbr": abbr,
+				"default_currency": "GHS",
+				"country": "Ghana",
+				"chart_of_accounts": "Standard",
+				"create_chart_of_accounts_based_on": "Standard Template",
+				"enabled_modules": [{"module_name": "Accounts"}],
+			}
+		).insert(ignore_permissions=True).name
+
+	def _ensure_fiscal_year(self, company):
+		year = str(getdate(today()).year)
+		if frappe.db.exists("Fiscal Year", year):
+			fy = frappe.get_doc("Fiscal Year", year)
+			if not any(row.company == company for row in fy.companies):
+				fy.append("companies", {"company": company})
+				fy.save(ignore_permissions=True)
+			return fy.name
+		fy = frappe.get_doc(
+			{
+				"doctype": "Fiscal Year",
+				"year": year,
+				"year_start_date": f"{year}-01-01",
+				"year_end_date": f"{year}-12-31",
+				"companies": [{"company": company}],
+			}
+		).insert(ignore_permissions=True)
+		return fy.name
+
+	def _make_user(self, roles):
+		email = f"hb-erp-{uuid.uuid4().hex[:10]}@example.com"
+		frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": email,
+				"first_name": "HB ERP Test",
+				"enabled": 1,
+				"send_welcome_email": 0,
+				"roles": [{"role": role} for role in roles],
+			}
+		).insert(ignore_permissions=True)
+		return email
+
+	def _make_integration_user(self, company):
+		user = self._make_user([FACILITY_USER_ROLE, "Accounts User"])
+		add_user_permission("Company", company, user, ignore_permissions=True)
+		frappe.db.set_value("Company", company, "integration_user", user, update_modified=False)
+		frappe.cache.hdel("user_permissions", user)
+		return user
+
+	def _lookups(self):
+		return get_lookups(company=self.company)
+
+	def _cost_center(self):
+		return frappe.db.get_value("Company", self.company, "cost_center")
+
+	def _set_leaf_group_defaults(self):
+		lookups = self._lookups()
+		item_code = lookups["items_by_category"]["General Bill"]
+		row = {
+			"item_code": item_code,
+			"qty": 1,
+			"rate": 100,
+			"uom": lookups["default_uom"],
+			"cost_center": lookups["default_ledger_cost_center"],
+		}
+		if lookups.get("default_income_account"):
+			row["income_account"] = lookups["default_income_account"]
+		return lookups, row
 
 	def test_integration_id_custom_fields_exist(self):
 		for doctype in INTEGRATION_FIELDS:
@@ -59,63 +138,106 @@ class TestHealthBukErpSetup(IntegrationTestCase):
 			self.assertEqual(field.fieldtype, "Data")
 			self.assertEqual(field.label, "Integration ID")
 
-	def test_shared_revenue_item_groups_and_service_items_exist(self):
+	def test_shared_revenue_and_refund_items_exist(self):
 		self.assertTrue(frappe.db.exists("Item Group", PRODUCT_ITEM_GROUP))
 		self.assertTrue(frappe.db.exists("UOM", PRODUCT_UOM))
-		for category in REVENUE_CATEGORIES:
+		service_items = get_shared_service_items()
+		for category in SERVICE_ITEM_CATEGORIES:
 			self.assertTrue(frappe.db.exists("Item Group", category), category)
-			self.assertTrue(frappe.db.exists("Item", category), category)
-			item = frappe.get_doc("Item", category)
-			self.assertEqual(item.item_group, category)
-			self.assertEqual(item.stock_uom, PRODUCT_UOM)
-			self.assertEqual(item.is_stock_item, 0)
-			self.assertEqual(item.is_sales_item, 1)
-			self.assertEqual(item.is_purchase_item, 1)
-			self.assertEqual(item.restrict_to_companies, 0)
+			match = next((row for row in service_items if row["category"] == category), None)
+			self.assertIsNotNone(match, category)
+			doc = frappe.get_doc("Item", match["name"])
+			self.assertEqual(doc.item_group, category)
+			self.assertEqual(doc.stock_uom, PRODUCT_UOM)
+			self.assertEqual(doc.is_stock_item, 0)
+			self.assertEqual(doc.is_purchase_item, 1)
+			self.assertEqual(doc.restrict_to_companies, 0)
+			if category in REVENUE_CATEGORIES:
+				self.assertEqual(doc.is_sales_item, 1)
+			else:
+				self.assertEqual(doc.is_sales_item, 0)
+
+	def test_service_item_does_not_hijack_unrelated_product(self):
+		frappe.delete_doc("Item", "Lab Bill", ignore_permissions=True, force=True)
+		product = frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": "Lab Bill",
+				"item_name": "Lab Bill",
+				"item_group": PRODUCT_ITEM_GROUP,
+				"stock_uom": PRODUCT_UOM,
+				"is_stock_item": 1,
+				"restrict_to_companies": 1,
+				"allowed_companies": [{"company": self.company}],
+			}
+		).insert(ignore_permissions=True)
+		ensure_shared_service_items()
+		product.reload()
+		self.assertEqual(product.is_stock_item, 1)
+		self.assertEqual(product.item_group, PRODUCT_ITEM_GROUP)
+		self.assertEqual(product.restrict_to_companies, 1)
+		service = next(
+			row for row in get_shared_service_items() if row["category"] == "Lab Bill"
+		)
+		self.assertTrue(service["name"].startswith("HealthBuk Service - Lab Bill"))
+		self.assertNotEqual(service["name"], "Lab Bill")
+
+	def test_fractional_uom_is_not_forced_whole_number(self):
+		uom = f"kg-{uuid.uuid4().hex[:6]}"
+		ensure_uom(uom)
+		self.assertEqual(frappe.db.get_value("UOM", uom, "must_be_whole_number"), 0)
 
 	def test_shared_modes_of_payment_have_company_account_rows(self):
+		receivable = frappe.db.get_value("Company", self.company, "default_receivable_account")
+		if not receivable:
+			receivable = frappe.db.get_value(
+				"Account",
+				{"company": self.company, "is_group": 0, "account_type": "Receivable"},
+				"name",
+			)
+		self.assertIsNone(_valid_payment_account(receivable, self.company))
 		for spec in MODES_OF_PAYMENT:
 			mode = spec["mode_of_payment"]
 			self.assertTrue(frappe.db.exists("Mode of Payment", mode), mode)
 			account = frappe.db.get_value(
 				"Mode of Payment Account",
-				{"parent": mode, "company": ARENA},
+				{"parent": mode, "company": self.company},
 				"default_account",
 			)
-			self.assertTrue(account, f"{mode} has no account row for {ARENA}")
-			self.assertEqual(
-				frappe.db.get_value("Account", account, "company"),
-				ARENA,
+			self.assertTrue(account, f"{mode} has no account row for {self.company}")
+			row = frappe.db.get_value(
+				"Account", account, ["company", "account_type"], as_dict=True
 			)
+			self.assertEqual(row.company, self.company)
+			self.assertIn(row.account_type, ("Bank", "Cash"))
 
 	def test_facility_parties_are_created_and_restricted_to_company(self):
-		customer = find_facility_party("Customer", CASH_PATIENT_NAME, ARENA)
-		supplier = find_facility_party("Supplier", REFUND_VENDOR_NAME, ARENA)
+		customer = find_facility_party("Customer", CASH_PATIENT_NAME, self.company)
+		supplier = find_facility_party("Supplier", REFUND_VENDOR_NAME, self.company)
 		self.assertTrue(customer)
 		self.assertTrue(supplier)
 
 		customer_doc = frappe.get_doc("Customer", customer)
 		self.assertEqual(customer_doc.customer_name, CASH_PATIENT_NAME)
 		self.assertEqual(customer_doc.restrict_to_companies, 1)
-		self.assertEqual({row.company for row in customer_doc.allowed_companies}, {ARENA})
+		self.assertEqual({row.company for row in customer_doc.allowed_companies}, {self.company})
 
 		supplier_doc = frappe.get_doc("Supplier", supplier)
 		self.assertEqual(supplier_doc.supplier_name, REFUND_VENDOR_NAME)
 		self.assertEqual(supplier_doc.restrict_to_companies, 1)
-		self.assertEqual({row.company for row in supplier_doc.allowed_companies}, {ARENA})
+		self.assertEqual({row.company for row in supplier_doc.allowed_companies}, {self.company})
 
-		# Setup is idempotent.
-		ensure_facility_erp_setup(ARENA)
-		self.assertEqual(find_facility_party("Customer", CASH_PATIENT_NAME, ARENA), customer)
-		self.assertEqual(find_facility_party("Supplier", REFUND_VENDOR_NAME, ARENA), supplier)
+		ensure_facility_erp_setup(self.company)
+		self.assertEqual(find_facility_party("Customer", CASH_PATIENT_NAME, self.company), customer)
+		self.assertEqual(find_facility_party("Supplier", REFUND_VENDOR_NAME, self.company), supplier)
 
-	def test_lookup_endpoints_return_facility_masters(self):
-		customer = lookup_customer(company=ARENA)
+	def test_lookup_endpoints_include_accounts_cost_center_parent_and_refund_item(self):
+		customer = lookup_customer(company=self.company)
 		self.assertEqual(customer["customer_name"], CASH_PATIENT_NAME)
-		supplier = lookup_supplier(company=ARENA)
+		supplier = lookup_supplier(company=self.company)
 		self.assertEqual(supplier["supplier_name"], REFUND_VENDOR_NAME)
 
-		modes = lookup_mode_of_payment(company=ARENA)
+		modes = lookup_mode_of_payment(company=self.company)
 		self.assertEqual(
 			{mode["name"] for mode in modes},
 			{spec["mode_of_payment"] for spec in MODES_OF_PAYMENT},
@@ -123,14 +245,65 @@ class TestHealthBukErpSetup(IntegrationTestCase):
 		for mode in modes:
 			self.assertTrue(mode["default_account"])
 
-		lookups = get_lookups(company=ARENA)
+		lookups = get_lookups(company=self.company)
 		self.assertEqual(lookups["customer"]["name"], customer["name"])
 		self.assertEqual(lookups["supplier"]["name"], supplier["name"])
-		self.assertEqual({item["name"] for item in lookups["service_items"]}, set(REVENUE_CATEGORIES))
+		self.assertEqual(
+			{item["category"] for item in lookups["service_items"]},
+			set(SERVICE_ITEM_CATEGORIES),
+		)
+		self.assertEqual(
+			{item["category"] for item in lookups["expense_items"]},
+			set(EXPENSE_CATEGORIES),
+		)
+		self.assertTrue(lookups["refund_item"])
+		self.assertEqual(
+			frappe.db.get_value("Item", lookups["refund_item"], "is_purchase_item"), 1
+		)
+		self.assertTrue(frappe.db.get_value("Cost Center", lookups["default_cost_center"], "is_group"))
+		for key in (
+			"default_receivable_account",
+			"default_payable_account",
+			"default_income_account",
+			"default_expense_account",
+			"default_cash_account",
+			"default_bank_account",
+		):
+			self.assertIn(key, lookups)
+		self.assertTrue(lookups["default_receivable_account"])
+		self.assertTrue(lookups["default_payable_account"])
 		self.assertEqual(lookups["default_item_group"], PRODUCT_ITEM_GROUP)
 		self.assertEqual(lookups["default_uom"], PRODUCT_UOM)
 
-	def test_item_endpoint_is_idempotent_by_integration_id(self):
+	def test_lookups_do_not_mutate_for_non_integration_facility_user(self):
+		user = self._make_user([FACILITY_USER_ROLE, "Accounts User"])
+		add_user_permission("Company", self.company, user, ignore_permissions=True)
+		customer = find_facility_party("Customer", CASH_PATIENT_NAME, self.company)
+		frappe.delete_doc("Customer", customer, ignore_permissions=True, force=True)
+		with self.set_user(user):
+			self.assertIsNone(lookup_customer(company=self.company))
+		self.assertFalse(find_facility_party("Customer", CASH_PATIENT_NAME, self.company))
+
+	def test_create_cost_center_uses_group_parent_and_is_idempotent(self):
+		suffix = uuid.uuid4().hex[:8]
+		integration_id = f"BR-{suffix}"
+		payload = {
+			"cost_center_name": f"Branch {suffix}",
+			"integration_id": integration_id,
+		}
+		with self.set_user(self.integration_user):
+			first = create_cost_center(data=payload, company=self.company)
+			second = create_cost_center(data=payload, company=self.company)
+
+		self.assertFalse(first["existed"])
+		self.assertTrue(second["existed"])
+		self.assertEqual(second["name"], first["name"])
+		doc = frappe.get_doc("Cost Center", first["name"])
+		self.assertEqual(doc.is_group, 0)
+		self.assertTrue(frappe.db.get_value("Cost Center", doc.parent_cost_center, "is_group"))
+		self.assertEqual(doc.company, self.company)
+
+	def test_create_item_is_idempotent_by_integration_id_and_creates_missing_masters(self):
 		suffix = uuid.uuid4().hex[:8]
 		integration_id = f"hb-test-product-{suffix}"
 		item_group = f"HB Test Group {suffix}"
@@ -142,18 +315,163 @@ class TestHealthBukErpSetup(IntegrationTestCase):
 			"stock_uom": uom,
 			"integration_id": integration_id,
 		}
-		first = create_item(data=payload, company=ARENA)
-		self.assertFalse(first["existed"])
-		self.assertEqual(first["integration_id"], integration_id)
-		self.assertTrue(frappe.db.exists("Item Group", item_group))
-		self.assertTrue(frappe.db.exists("UOM", uom))
+		with self.set_user(self.integration_user):
+			first = create_item(data=payload, company=self.company)
+			second = create_item(data=payload, company=self.company)
+			found = find_document("Item", integration_id=integration_id, company=self.company)
 
-		second = create_item(data=payload, company=ARENA)
+		self.assertFalse(first["existed"])
+		self.assertTrue(second["existed"])
+		self.assertEqual(second["name"], first["name"])
+		self.assertTrue(frappe.db.exists("Item Group", item_group))
+		uom_row = frappe.db.get_value(
+			"UOM", uom, ["must_be_whole_number"], as_dict=True
+		)
+		self.assertEqual(uom_row.must_be_whole_number, 0)
+		item = frappe.get_doc("Item", first["name"])
+		self.assertEqual(item.restrict_to_companies, 1)
+		self.assertEqual({row.company for row in item.allowed_companies}, {self.company})
+		self.assertTrue(found["found"])
+		self.assertEqual(found["document"]["name"], first["name"])
+
+	def test_create_sales_invoice_submits_and_duplicate_returns_existed(self):
+		lookups, item_row = self._set_leaf_group_defaults()
+		suffix = uuid.uuid4().hex[:8]
+		payload = {
+			"customer": lookups["customer"]["name"],
+			"posting_date": today(),
+			"due_date": today(),
+			"cost_center": lookups["default_ledger_cost_center"],
+			"currency": frappe.db.get_value("Company", self.company, "default_currency"),
+			"conversion_rate": 1,
+			"items": [item_row],
+			"integration_id": f"BILL-{suffix}",
+		}
+		with self.set_user(self.integration_user):
+			first = create_sales_invoice(data=payload, company=self.company)
+			second = create_sales_invoice(data=payload, company=self.company)
+		self.assertFalse(first["existed"])
+		self.assertEqual(first["docstatus"], 1)
+		self.assertTrue(second["existed"])
+		self.assertEqual(second["name"], first["name"])
+		self.assertEqual(second["docstatus"], 1)
+
+	def test_sales_invoice_draft_can_be_submitted_later(self):
+		lookups, item_row = self._set_leaf_group_defaults()
+		suffix = uuid.uuid4().hex[:8]
+		payload = {
+			"customer": lookups["customer"]["name"],
+			"posting_date": today(),
+			"due_date": today(),
+			"cost_center": lookups["default_ledger_cost_center"],
+			"currency": frappe.db.get_value("Company", self.company, "default_currency"),
+			"conversion_rate": 1,
+			"items": [item_row],
+			"integration_id": f"DRAFT-{suffix}",
+		}
+		with self.set_user(self.integration_user):
+			first = create_sales_invoice(data=payload, submit=0, company=self.company)
+			second = create_sales_invoice(data=payload, submit=1, company=self.company)
+		self.assertFalse(first["existed"])
+		self.assertEqual(first["docstatus"], 0)
+		self.assertTrue(second["existed"])
+		self.assertEqual(second["name"], first["name"])
+		self.assertEqual(second["docstatus"], 1)
+
+	def test_create_purchase_invoice_uses_refund_item(self):
+		lookups = self._lookups()
+		suffix = uuid.uuid4().hex[:8]
+		item_row = {
+			"item_code": lookups["refund_item"],
+			"qty": 1,
+			"rate": 50,
+			"uom": lookups["default_uom"],
+			"cost_center": lookups["default_ledger_cost_center"],
+		}
+		if lookups.get("default_expense_account"):
+			item_row["expense_account"] = lookups["default_expense_account"]
+		payload = {
+			"supplier": lookups["supplier"]["name"],
+			"posting_date": today(),
+			"bill_date": today(),
+			"bill_no": f"REF-{suffix}",
+			"cost_center": lookups["default_ledger_cost_center"],
+			"currency": frappe.db.get_value("Company", self.company, "default_currency"),
+			"conversion_rate": 1,
+			"items": [item_row],
+			"integration_id": f"REFUND-{suffix}",
+		}
+		with self.set_user(self.integration_user):
+			first = create_purchase_invoice(data=payload, company=self.company)
+			second = create_purchase_invoice(data=payload, company=self.company)
+		self.assertFalse(first["existed"])
+		self.assertEqual(first["docstatus"], 1)
 		self.assertTrue(second["existed"])
 		self.assertEqual(second["name"], first["name"])
 
-		found = find_document(
-			"Item", integration_id=integration_id, company=ARENA
+	def test_create_payment_entry_fills_paid_from_and_paid_to(self):
+		lookups = self._lookups()
+		suffix = uuid.uuid4().hex[:8]
+		mode_accounts = {row["name"]: row["default_account"] for row in lookups["modes_of_payment"]}
+		receive_payload = {
+			"payment_type": "Receive",
+			"party_type": "Customer",
+			"party": lookups["customer"]["name"],
+			"mode_of_payment": "Cash",
+			"posting_date": today(),
+			"reference_date": today(),
+			"reference_no": f"RCV-{suffix}",
+			"paid_amount": 100,
+			"received_amount": 100,
+			"cost_center": lookups["default_ledger_cost_center"],
+			"integration_id": f"PAY-R-{suffix}",
+		}
+		pay_payload = {
+			"payment_type": "Pay",
+			"party_type": "Supplier",
+			"party": lookups["supplier"]["name"],
+			"mode_of_payment": "Bank",
+			"posting_date": today(),
+			"reference_date": today(),
+			"reference_no": f"PAY-{suffix}",
+			"paid_amount": 50,
+			"received_amount": 50,
+			"cost_center": lookups["default_ledger_cost_center"],
+			"integration_id": f"PAY-P-{suffix}",
+		}
+		with self.set_user(self.integration_user):
+			receive = create_payment_entry(data=receive_payload, submit=0, company=self.company)
+			pay = create_payment_entry(data=pay_payload, submit=0, company=self.company)
+		receive_doc = frappe.get_doc("Payment Entry", receive["name"])
+		pay_doc = frappe.get_doc("Payment Entry", pay["name"])
+		self.assertEqual(
+			frappe.db.get_value("Account", receive_doc.paid_from, "account_type"),
+			"Receivable",
 		)
-		self.assertTrue(found["found"])
-		self.assertEqual(found["document"]["name"], first["name"])
+		self.assertEqual(receive_doc.paid_to, mode_accounts["Cash"])
+		self.assertEqual(pay_doc.paid_from, mode_accounts["Bank"])
+		self.assertEqual(
+			frappe.db.get_value("Account", pay_doc.paid_to, "account_type"),
+			"Payable",
+		)
+
+	def test_cross_facility_access_is_denied(self):
+		other_company = self._create_company("HB Other Test Facility", "HOT")
+		other_payload = {
+			"cost_center_name": f"Other Branch {uuid.uuid4().hex[:6]}",
+			"integration_id": f"OTHER-{uuid.uuid4().hex[:6]}",
+		}
+		other_cc = create_cost_center(data=other_payload, company=other_company)
+		with self.set_user(self.integration_user):
+			with self.assertRaises(frappe.PermissionError):
+				get_lookups(company=other_company)
+			with self.assertRaises(frappe.PermissionError):
+				create_cost_center(data=other_payload, company=other_company)
+			with self.assertRaises(frappe.PermissionError):
+				find_document(
+					"Cost Center",
+					integration_id=other_payload["integration_id"],
+					company=other_company,
+				)
+			result = find_document("Cost Center", name=other_cc["name"], company=self.company)
+			self.assertFalse(result["found"])

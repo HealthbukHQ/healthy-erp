@@ -22,9 +22,11 @@ from frappe import _
 from erpnext.healthbuk_integration import is_integration_user
 from erpnext.healthbuk_erp_setup import (
 	CASH_PATIENT_NAME,
+	EXPENSE_CATEGORIES,
 	PRODUCT_ITEM_GROUP,
 	PRODUCT_UOM,
 	REFUND_VENDOR_NAME,
+	REVENUE_CATEGORIES,
 	ROOT_ITEM_GROUP,
 	ensure_company_mode_of_payment_accounts,
 	ensure_facility_erp_setup,
@@ -33,6 +35,8 @@ from erpnext.healthbuk_erp_setup import (
 	ensure_product_defaults,
 	ensure_shared_revenue_items,
 	ensure_uom,
+	get_company_account_defaults,
+	get_company_root_cost_center,
 	get_facility_customer,
 	get_facility_mode_accounts,
 	get_facility_supplier,
@@ -143,6 +147,18 @@ def _can_write(doctype: str) -> bool:
 	return bool(frappe.has_permission(doctype, "create"))
 
 
+def _can_manage_setup() -> bool:
+	from erpnext.healthbuk_tenancy import is_platform_admin
+
+	user = frappe.session.user
+	return bool(is_integration_user(user) or is_platform_admin(user))
+
+
+def _maybe_ensure_facility_setup(company: str):
+	if _can_manage_setup():
+		ensure_facility_erp_setup(company)
+
+
 def _check_facility_doctype(doctype: str, company: str):
 	from erpnext.healthbuk_modules import facility_supports_doctype
 
@@ -229,15 +245,80 @@ def _prepare_cost_center_payload(payload: dict, company: str):
 	payload.pop("name", None)
 	parent = payload.get("parent_cost_center")
 	if not parent:
-		parent = frappe.db.get_value("Company", company, "cost_center")
+		parent = get_company_root_cost_center(company)
 	if not parent:
 		frappe.throw(
-			_("Facility {0} has no default Cost Center to use as parent.").format(company),
+			_("Facility {0} has no group Cost Center to use as parent.").format(company),
 			frappe.ValidationError,
 		)
 	payload["parent_cost_center"] = parent
 	payload.setdefault("is_group", 0)
 	payload["company"] = company
+
+
+def _prepare_payment_entry_payload(payload: dict, company: str):
+	payment_type = payload.get("payment_type") or "Receive"
+	payload["payment_type"] = payment_type
+	if not payload.get("party_type") and payment_type in ("Receive", "Pay"):
+		payload["party_type"] = "Customer" if payment_type == "Receive" else "Supplier"
+
+	defaults = get_company_account_defaults(company)
+	mode_account = None
+	mode_of_payment = payload.get("mode_of_payment")
+	if mode_of_payment:
+		ensure_company_mode_of_payment_accounts(company)
+		for row in get_facility_mode_accounts(company):
+			if row["name"] == mode_of_payment:
+				mode_account = row.get("default_account")
+				break
+
+	party_account = None
+	party_type = payload.get("party_type")
+	party = payload.get("party")
+	if party_type and party:
+		from erpnext.accounts.party import get_party_account
+
+		try:
+			party_account = get_party_account(party_type, party, company)
+		except Exception:
+			party_account = None
+
+	if payment_type == "Receive":
+		payload.setdefault("paid_from", party_account or defaults.get("default_receivable_account"))
+		payload.setdefault(
+			"paid_to",
+			mode_account
+			or defaults.get("default_bank_account")
+			or defaults.get("default_cash_account"),
+		)
+	elif payment_type == "Pay":
+		payload.setdefault(
+			"paid_from",
+			mode_account
+			or defaults.get("default_bank_account")
+			or defaults.get("default_cash_account"),
+		)
+		payload.setdefault("paid_to", party_account or defaults.get("default_payable_account"))
+
+	if payment_type in ("Receive", "Pay"):
+		if not payload.get("paid_from") or not payload.get("paid_to"):
+			frappe.throw(
+				_(
+					"Could not determine paid_from/paid_to for the payment. "
+					"Provide the accounts or check the facility account defaults."
+				),
+				frappe.ValidationError,
+			)
+
+
+def _prepare_purchase_invoice_payload(payload: dict, company: str):
+	defaults = get_company_account_defaults(company)
+	expense_account = defaults.get("default_expense_account")
+	if not expense_account:
+		return
+	for row in payload.get("items") or []:
+		if not row.get("expense_account"):
+			row["expense_account"] = expense_account
 
 
 def _create_document(doctype: str, payload: dict, submit: bool = True, company: str | None = None):
@@ -256,6 +337,8 @@ def _create_document(doctype: str, payload: dict, submit: bool = True, company: 
 			_("You do not have permission to create {0}.").format(doctype),
 			frappe.PermissionError,
 		)
+
+	_maybe_ensure_facility_setup(resolved_company)
 
 	integration_id = doctype_payload.get("integration_id")
 	if integration_id:
@@ -276,6 +359,10 @@ def _create_document(doctype: str, payload: dict, submit: bool = True, company: 
 		_prepare_cost_center_payload(doctype_payload, resolved_company)
 	else:
 		doctype_payload["company"] = resolved_company
+		if doctype == "Payment Entry":
+			_prepare_payment_entry_payload(doctype_payload, resolved_company)
+		elif doctype == "Purchase Invoice":
+			_prepare_purchase_invoice_payload(doctype_payload, resolved_company)
 		if not doctype_payload.get("naming_series"):
 			doctype_payload["naming_series"] = NAMING_SERIES_DEFAULTS[doctype]
 
@@ -398,12 +485,13 @@ def find_document(
 # ---------------------------------------------------------------------------
 
 
-def _party_lookup(doctype: str, display_name: str, company: str) -> dict:
-	ensure_facility_erp_setup(company)
+def _party_lookup(doctype: str, display_name: str, company: str):
 	from erpnext.healthbuk_erp_setup import find_facility_party
 
 	name = find_facility_party(doctype, display_name, company)
 	if not name:
+		if not _can_manage_setup():
+			return None
 		name = (
 			get_facility_customer(company)
 			if doctype == "Customer"
@@ -422,7 +510,7 @@ def _party_lookup(doctype: str, display_name: str, company: str) -> dict:
 def lookup_customer(company: str | None = None):
 	"""Return the facility's default ``Cash Patient`` Customer."""
 	resolved_company = _resolve_company(company)
-	ensure_facility_erp_setup(resolved_company)
+	_maybe_ensure_facility_setup(resolved_company)
 	return _party_lookup("Customer", CASH_PATIENT_NAME, resolved_company)
 
 
@@ -430,7 +518,7 @@ def lookup_customer(company: str | None = None):
 def lookup_supplier(company: str | None = None):
 	"""Return the facility's ``HealthBuk Refund Vendor`` Supplier."""
 	resolved_company = _resolve_company(company)
-	ensure_facility_erp_setup(resolved_company)
+	_maybe_ensure_facility_setup(resolved_company)
 	return _party_lookup("Supplier", REFUND_VENDOR_NAME, resolved_company)
 
 
@@ -438,7 +526,7 @@ def lookup_supplier(company: str | None = None):
 def lookup_mode_of_payment(company: str | None = None, mode_of_payment: str | None = None):
 	"""Return shared Modes of Payment with this facility's account rows."""
 	resolved_company = _resolve_company(company)
-	ensure_company_mode_of_payment_accounts(resolved_company)
+	_maybe_ensure_facility_setup(resolved_company)
 	rows = get_facility_mode_accounts(resolved_company)
 	if mode_of_payment:
 		for row in rows:
@@ -452,13 +540,18 @@ def lookup_mode_of_payment(company: str | None = None, mode_of_payment: str | No
 def get_lookups(company: str | None = None):
 	"""Return every master value HealthManager needs to post documents."""
 	resolved_company = _resolve_company(company)
-	ensure_facility_erp_setup(resolved_company)
-	ensure_shared_revenue_items()
-	ensure_integration_id_fields()
+	can_manage_setup = _can_manage_setup()
+	if can_manage_setup:
+		ensure_facility_erp_setup(resolved_company)
+		ensure_shared_revenue_items()
+		ensure_integration_id_fields()
 
 	customer = _party_lookup("Customer", CASH_PATIENT_NAME, resolved_company)
 	supplier = _party_lookup("Supplier", REFUND_VENDOR_NAME, resolved_company)
 	modes = get_facility_mode_accounts(resolved_company)
+	service_items = get_shared_service_items()
+	accounts = get_company_account_defaults(resolved_company)
+	items_by_category = {item["category"]: item["name"] for item in service_items}
 	return {
 		"company": resolved_company,
 		"customer": customer,
@@ -466,8 +559,20 @@ def get_lookups(company: str | None = None):
 		"cash_patient": customer,
 		"refund_vendor": supplier,
 		"modes_of_payment": modes,
-		"service_items": get_shared_service_items(),
+		"service_items": service_items,
+		"revenue_items": [
+			item for item in service_items if item["category"] in REVENUE_CATEGORIES
+		],
+		"expense_items": [
+			item for item in service_items if item["category"] in EXPENSE_CATEGORIES
+		],
+		"items_by_category": items_by_category,
+		"refund_item": items_by_category.get("Refund"),
 		"default_item_group": PRODUCT_ITEM_GROUP,
 		"default_uom": PRODUCT_UOM,
-		"default_cost_center": frappe.db.get_value("Company", resolved_company, "cost_center"),
+		"default_cost_center": get_company_root_cost_center(resolved_company),
+		"default_ledger_cost_center": frappe.db.get_value(
+			"Company", resolved_company, "cost_center"
+		),
+		**accounts,
 	}

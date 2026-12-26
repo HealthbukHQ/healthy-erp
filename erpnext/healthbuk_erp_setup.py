@@ -12,6 +12,7 @@ and the facility's Mode of Payment Account rows).
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 
 import frappe
@@ -33,10 +34,13 @@ REVENUE_CATEGORIES = (
 	"Deposit",
 	"Debt Recovery",
 )
+EXPENSE_CATEGORIES = ("Refund",)
+SERVICE_ITEM_CATEGORIES = REVENUE_CATEGORIES + EXPENSE_CATEGORIES
 
 ROOT_ITEM_GROUP = "All Item Groups"
 PRODUCT_ITEM_GROUP = "Products"
 PRODUCT_UOM = "Nos"
+SERVICE_ITEM_TAG_PREFIX = "healthbuk-service:"
 
 MODES_OF_PAYMENT = (
 	{"mode_of_payment": "Cash", "type": "Cash", "account_kind": "cash"},
@@ -121,7 +125,7 @@ def ensure_item_group(item_group_name: str, parent_item_group: str | None = None
 	return doc.name
 
 
-def ensure_uom(uom_name: str):
+def ensure_uom(uom_name: str, must_be_whole_number: int = 0):
 	if frappe.db.exists("UOM", uom_name):
 		return uom_name
 	doc = frappe.get_doc(
@@ -129,50 +133,65 @@ def ensure_uom(uom_name: str):
 			"doctype": "UOM",
 			"uom_name": uom_name,
 			"enabled": 1,
-			"must_be_whole_number": 1,
+			"must_be_whole_number": 1 if must_be_whole_number else 0,
 		}
 	)
 	_insert_shared_doc(doc)
 	return doc.name
 
 
+def service_item_integration_id(category: str) -> str:
+	slug = re.sub(r"[^a-z0-9]+", "-", category.lower()).strip("-")
+	return f"{SERVICE_ITEM_TAG_PREFIX}{slug}"
+
+
 def ensure_shared_item_groups():
 	ensure_item_group(ROOT_ITEM_GROUP, parent_item_group="", is_group=1)
 	ensure_item_group(PRODUCT_ITEM_GROUP, parent_item_group=ROOT_ITEM_GROUP, is_group=0)
-	for category in REVENUE_CATEGORIES:
+	for category in SERVICE_ITEM_CATEGORIES:
 		ensure_item_group(category, parent_item_group=ROOT_ITEM_GROUP, is_group=0)
 
 
+def _ensure_service_item_code(category: str) -> str:
+	"""Use the category code when free; never touch an unrelated product Item."""
+	if not frappe.db.exists("Item", category):
+		return category
+	base = f"HealthBuk Service - {category}"
+	candidate = base[:140]
+	counter = 2
+	while frappe.db.exists("Item", candidate):
+		suffix = f" {counter}"
+		candidate = f"{base[: 140 - len(suffix)]}{suffix}"
+		counter += 1
+	return candidate
+
+
 def ensure_shared_service_items():
-	for category in REVENUE_CATEGORIES:
+	ensure_integration_id_fields()
+	ensure_shared_item_groups()
+	ensure_uom(PRODUCT_UOM, must_be_whole_number=1)
+	for category in SERVICE_ITEM_CATEGORIES:
+		tag = service_item_integration_id(category)
+		is_expense = category in EXPENSE_CATEGORIES
 		values = {
 			"item_name": category,
 			"item_group": category,
 			"stock_uom": PRODUCT_UOM,
 			"is_stock_item": 0,
-			"is_sales_item": 1,
+			"is_sales_item": 0 if is_expense else 1,
 			"is_purchase_item": 1,
 			"include_item_in_manufacturing": 0,
 			"grant_commission": 0,
 			"disabled": 0,
 			"restrict_to_companies": 0,
 		}
-		if frappe.db.exists("Item", category):
-			doc = frappe.get_doc("Item", category)
+		existing = frappe.db.get_value("Item", {"integration_id": tag}, "name")
+		if existing:
+			doc = frappe.get_doc("Item", existing)
 			changed = False
-			for fieldname in (
-				"item_name",
-				"item_group",
-				"stock_uom",
-				"is_stock_item",
-				"is_sales_item",
-				"is_purchase_item",
-				"include_item_in_manufacturing",
-				"grant_commission",
-				"disabled",
-			):
-				if doc.get(fieldname) != values[fieldname]:
-					doc.set(fieldname, values[fieldname])
+			for fieldname, value in values.items():
+				if doc.get(fieldname) != value:
+					doc.set(fieldname, value)
 					changed = True
 			if doc.get("restrict_to_companies"):
 				doc.set("restrict_to_companies", 0)
@@ -183,19 +202,27 @@ def ensure_shared_service_items():
 				with _skip_tenancy_policy():
 					doc.save(ignore_permissions=True)
 			continue
-		doc = frappe.get_doc({"doctype": "Item", "item_code": category, **values})
+		item_code = _ensure_service_item_code(category)
+		doc = frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": item_code,
+				"integration_id": tag,
+				**values,
+			}
+		)
 		_insert_shared_doc(doc)
 
 
 def ensure_product_defaults():
 	"""Seed the fallback Item Group and UOM used for synced products."""
 	ensure_shared_item_groups()
-	ensure_uom(PRODUCT_UOM)
+	ensure_uom(PRODUCT_UOM, must_be_whole_number=1)
 
 
 def ensure_shared_revenue_items():
 	ensure_shared_item_groups()
-	ensure_uom(PRODUCT_UOM)
+	ensure_uom(PRODUCT_UOM, must_be_whole_number=1)
 	ensure_shared_service_items()
 
 
@@ -239,7 +266,7 @@ def _valid_payment_account(account_name: str | None, company: str) -> str | None
 	)
 	if not row or row.company != company or row.is_group or row.disabled:
 		return None
-	if row.account_type not in ("Bank", "Cash", "Receivable"):
+	if row.account_type not in ("Bank", "Cash"):
 		return None
 	return account_name
 
@@ -252,6 +279,23 @@ def _find_company_account(company: str, account_types: tuple[str, ...]) -> str |
 			"is_group": 0,
 			"disabled": 0,
 			"account_type": ["in", list(account_types)],
+		},
+		pluck="name",
+		order_by="name asc",
+		limit=1,
+		ignore_permissions=True,
+	)
+	return rows[0] if rows else None
+
+
+def _find_company_account_by_root_type(company: str, root_types: tuple[str, ...]) -> str | None:
+	rows = frappe.get_all(
+		"Account",
+		filters={
+			"company": company,
+			"is_group": 0,
+			"disabled": 0,
+			"root_type": ["in", list(root_types)],
 		},
 		pluck="name",
 		order_by="name asc",
@@ -289,7 +333,7 @@ def get_default_payment_account(company: str, account_kind: str = "cash") -> str
 		account = _valid_payment_account(candidate, company)
 		if account:
 			return account
-	return _find_company_account(company, ("Bank", "Cash", "Receivable"))
+	return _find_company_account(company, ("Bank", "Cash"))
 
 
 def ensure_company_mode_of_payment_accounts(company: str):
@@ -492,6 +536,51 @@ def sync_company_erp_setup(doc, method=None):
 	ensure_facility_erp_setup(doc.name)
 
 
+def get_company_account_defaults(company: str) -> dict:
+	"""Return the company's default ledgers for payments and invoices."""
+	fields = (
+		"default_receivable_account",
+		"default_payable_account",
+		"default_income_account",
+		"default_expense_account",
+		"default_cash_account",
+		"default_bank_account",
+	)
+	company_doc = frappe.db.get_value("Company", company, list(fields), as_dict=True) or {}
+	values = {fieldname: company_doc.get(fieldname) for fieldname in fields}
+	fallbacks = {
+		"default_receivable_account": ("Receivable",),
+		"default_payable_account": ("Payable",),
+		"default_income_account": ("Income",),
+		"default_expense_account": ("Expense", "Cost of Goods Sold"),
+		"default_cash_account": ("Cash",),
+		"default_bank_account": ("Bank",),
+	}
+	for fieldname, account_types in fallbacks.items():
+		if not values.get(fieldname):
+			values[fieldname] = _find_company_account(company, account_types)
+	if not values.get("default_income_account"):
+		values["default_income_account"] = _find_company_account_by_root_type(company, ("Income",))
+	if not values.get("default_expense_account"):
+		values["default_expense_account"] = _find_company_account_by_root_type(company, ("Expense",))
+	return values
+
+
+def get_company_root_cost_center(company: str) -> str | None:
+	"""Return the group Cost Center that facility branch Cost Centers hang under."""
+	root = frappe.db.get_value(
+		"Cost Center",
+		{"company": company, "is_group": 1},
+		"name",
+		order_by="lft asc",
+	)
+	if root:
+		return root
+	abbr = frappe.db.get_value("Company", company, "abbr") or company
+	fallback = f"{company} - {abbr}"
+	return fallback if frappe.db.exists("Cost Center", fallback) else None
+
+
 def get_facility_mode_accounts(company: str) -> list[dict]:
 	"""Return the four shared modes with this facility's default account."""
 	rows = []
@@ -518,23 +607,44 @@ def get_facility_mode_accounts(company: str) -> list[dict]:
 	return rows
 
 
+def get_service_item_name(category: str) -> str | None:
+	tag = service_item_integration_id(category)
+	name = frappe.db.get_value("Item", {"integration_id": tag}, "name")
+	if name:
+		return name
+	return category if frappe.db.exists("Item", category) else None
+
+
 def get_shared_service_items() -> list[dict]:
 	rows = []
-	for category in REVENUE_CATEGORIES:
+	for category in SERVICE_ITEM_CATEGORIES:
 		row = frappe.db.get_value(
 			"Item",
-			category,
-			["name", "item_name", "item_group", "stock_uom", "is_stock_item"],
+			{"integration_id": service_item_integration_id(category)},
+			[
+				"name",
+				"item_name",
+				"item_group",
+				"stock_uom",
+				"is_stock_item",
+				"is_sales_item",
+				"is_purchase_item",
+			],
 			as_dict=True,
 		)
 		if row:
 			rows.append(
 				{
 					"name": row.name,
+					"item_code": row.name,
 					"item_name": row.item_name,
 					"item_group": row.item_group,
 					"stock_uom": row.stock_uom,
 					"is_stock_item": bool(row.is_stock_item),
+					"is_sales_item": bool(row.is_sales_item),
+					"is_purchase_item": bool(row.is_purchase_item),
+					"category": category,
+					"kind": "expense" if category in EXPENSE_CATEGORIES else "revenue",
 				}
 			)
 	return rows
