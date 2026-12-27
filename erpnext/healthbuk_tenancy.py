@@ -518,6 +518,18 @@ def is_doctype_known(doctype: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _get_doc_if_exists(doctype: str, name: str):
+	# Probe with db.exists first: frappe.get_doc raises via frappe.throw for
+	# missing documents, which would leave a stale "not found" message in
+	# frappe.message_log even when the caller catches the exception.
+	if not doctype or not name or not frappe.db.exists(doctype, name):
+		return None
+	try:
+		return frappe.get_doc(doctype, name)
+	except Exception:
+		return None
+
+
 def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 0) -> bool:
 	if depth > 3 or not doctype or not name:
 		return False
@@ -529,26 +541,23 @@ def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 
 	if category == "template":
 		if not _supported_companies(doctype, allowed):
 			return False
-		try:
-			doc = frappe.get_doc(doctype, name)
-		except Exception:
+		doc = _get_doc_if_exists(doctype, name)
+		if not doc:
 			return False
 		company = doc.get("company")
 		return not company or company in allowed or company in _platform_facilities()
 	if category == "shared":
 		if doctype in USER_OWNED_SHARED_DOCTYPES:
-			try:
-				doc = frappe.get_doc(doctype, name)
-			except Exception:
+			doc = _get_doc_if_exists(doctype, name)
+			if not doc:
 				return False
 			return _is_user_owned_shared_doc(doc, frappe.session.user)
 		return bool(_supported_companies(doctype, allowed))
 	if category != "system" and not _supported_companies(doctype, allowed):
 		return False
 	if category == "company":
-		try:
-			doc = frappe.get_doc(doctype, name)
-		except Exception:
+		doc = _get_doc_if_exists(doctype, name)
+		if not doc:
 			return False
 		if _child_scoped_setup_info(doctype):
 			companies = _doc_child_companies(doc)
@@ -559,9 +568,8 @@ def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 
 			return True
 		return bool(company) and company in allowed and facility_supports_doctype(doctype, company)
 	if category == "restricted":
-		try:
-			doc = frappe.get_doc(doctype, name)
-		except Exception:
+		doc = _get_doc_if_exists(doctype, name)
+		if not doc:
 			return False
 		return _can_access_restricted_master(doc, allowed)
 	if category == "system":
@@ -580,21 +588,18 @@ def _is_doc_accessible(doctype: str, name: str, allowed: set[str], depth: int = 
 				return doc.for_value in allowed
 			return _is_doc_accessible(doc.allow, doc.for_value, allowed, depth + 1)
 	if category == "contact":
-		try:
-			doc = frappe.get_doc(doctype, name)
-		except Exception:
+		doc = _get_doc_if_exists(doctype, name)
+		if not doc:
 			return False
 		return _can_access_address_contact(doc, allowed, depth + 1)
 	if category == "link":
-		try:
-			doc = frappe.get_doc(doctype, name)
-		except Exception:
+		doc = _get_doc_if_exists(doctype, name)
+		if not doc:
 			return False
 		return _can_access_link_doc(doc, allowed, depth + 1)
 	if category == "reference":
-		try:
-			doc = frappe.get_doc(doctype, name)
-		except Exception:
+		doc = _get_doc_if_exists(doctype, name)
+		if not doc:
 			return False
 		return _can_access_reference_doc(doc, allowed, depth + 1)
 	return False
@@ -2284,10 +2289,9 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 	if category == "shared":
 		if doctype in USER_OWNED_SHARED_DOCTYPES:
 			if name and ptype != "create":
-				try:
-					doc = frappe.get_doc(doctype, name)
-				except Exception:
+				if not frappe.db.exists(doctype, name):
 					return
+				doc = frappe.get_doc(doctype, name)
 				if not _has_document_permission(doc, ptype, user):
 					frappe.throw(
 						_("You do not have access to this document."), frappe.PermissionError
@@ -2301,10 +2305,12 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 			)
 		return
 	if name and ptype != "create":
-		try:
-			doc = frappe.get_doc(doctype, name)
-		except Exception:
+		# New documents arrive with a temporary ``new-...`` name before the
+		# server assigns the real name. Check existence with db.exists so the
+		# probe does not raise (and leave) a "not found" message in message_log.
+		if not frappe.db.exists(doctype, name):
 			return
+		doc = frappe.get_doc(doctype, name)
 		if not _has_document_permission(doc, ptype, user):
 			frappe.throw(
 				_("You do not have access to this document."), frappe.PermissionError

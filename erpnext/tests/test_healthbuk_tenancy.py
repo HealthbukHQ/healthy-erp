@@ -52,6 +52,7 @@ from erpnext.healthbuk_tenancy import (
 	_guard_client_method,
 	_guard_doctype_request,
 	_guard_report_request,
+	_is_doc_accessible,
 )
 from frappe.tests import IntegrationTestCase
 
@@ -992,6 +993,38 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		finally:
 			frappe.local.request = old_request
 			frappe.local.form_dict = old_form
+
+	def test_savedocs_guard_does_not_log_missing_temporary_doc(self):
+		arena_admin = self._make_user(
+			"_hb_temp_name_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		old_form = getattr(frappe.local, "form_dict", None)
+		try:
+			with self.set_user(arena_admin):
+				frappe.local.form_dict = {
+					"doc": json.dumps(
+						{
+							"doctype": "Holiday List",
+							"name": "new-holiday-list-test",
+							"__islocal": 1,
+						}
+					)
+				}
+				frappe.clear_messages()
+				_guard_client_method(
+					"frappe.desk.form.save.savedocs", arena_admin, "POST"
+				)
+				self.assertEqual(frappe.local.message_log, [])
+
+				frappe.clear_messages()
+				_guard_doctype_request("read", "Account", "missing-account")
+				self.assertFalse(_is_doc_accessible("Account", "missing-account", {ARENA}))
+				self.assertEqual(frappe.local.message_log, [])
+		finally:
+			frappe.local.form_dict = old_form
+			frappe.clear_messages()
 
 	def test_company_change_on_document_is_blocked(self):
 		arena_admin = self._make_user(
