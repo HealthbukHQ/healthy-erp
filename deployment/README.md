@@ -71,8 +71,9 @@ button. Licence-key enforcement is not implemented yet; see
 | `healthbuk-up.ps1` | Start / resume the stack (starts Docker Desktop if needed) |
 | `healthbuk-down.ps1` | Stop the stack (data is kept) |
 | `healthbuk-status.ps1` | Show container status |
-| `healthbuk-restart.ps1` | Reload app containers after Python edits |
+| `healthbuk-restart.ps1` | Reload app + frontend containers after Python edits |
 | `healthbuk-migrate.ps1` | Run DB migrations after pulling code / DocType changes |
+| `healthbuk-refresh.ps1` / `.sh` | One-command apply changes: restart, migrate, clear cache (`-Fast` / `--fast` skips migrate) |
 | `healthbuk-build.ps1` | Rebuild JS/CSS assets |
 | `healthbuk-backup.ps1` / `.sh` | Backup site + files |
 | `healthbuk-set-url.ps1` | Set URL + port, update hosts file, open the firewall |
@@ -109,10 +110,15 @@ cd C:\Users\MatrixMe\Desktop\healthbuk\healthy-erp
 git switch my-branch        # the containers follow whatever is checked out
 
 # after editing, from deployment\:
-.\healthbuk-restart.ps1     # .py changes
-.\healthbuk-build.ps1       # .js / .css / .scss changes (then Ctrl+Shift+R in browser)
-.\healthbuk-migrate.ps1     # DocType JSON, patches, after git pull
+.\healthbuk-refresh.ps1 -Fast  # .py changes (restart app + frontend, clear cache)
+.\healthbuk-refresh.ps1        # .py + custom fields/patches (also runs migrate)
+.\healthbuk-build.ps1          # .js / .css / .scss changes (then Ctrl+Shift+R in browser)
+.\healthbuk-migrate.ps1        # migrate only, after pulling code / DocType changes
 ```
+
+The backend runs Gunicorn without auto-reload, so Python edits need a restart.
+`healthbuk-refresh.ps1` (and `healthbuk-restart.ps1`) also restart `frontend` so nginx
+re-resolves the backend container's IP.
 
 Useful logs:
 
@@ -152,6 +158,9 @@ docker exec frappe_docker-backend-1 bench --site frontend restore --mariadb-root
 
 ## Troubleshooting
 
+- **502 Bad Gateway after a restart**: nginx cached the old backend container IP. Restart
+  `frontend` (`.\healthbuk-refresh.ps1 -Fast` or `docker compose ... restart frontend`); the
+  restart/refresh scripts already do this.
 - **Backend shows a database connection error**: `.\healthbuk-status.ps1` - the `db` container must be up.
   Containers started with plain `docker run` are not on the stack network and can never reach `db`; remove them.
 - **Site creation problems**: check `docker compose ... logs create-site`. The override makes it fail

@@ -185,13 +185,16 @@ Copies a database + files backup to `deployment/backups`. Daily cron example (`c
 | Status | `./healthbuk-compose.sh ps` |
 | Logs | `./healthbuk-compose.sh logs -f backend` |
 | Backup | `./healthbuk-backup.sh` |
+| Apply code changes | `./healthbuk-refresh.sh` (`--fast` skips migrate) |
 
 Update sequence (after `git fetch` + `git switch` of the new release in `healthy-erp`):
 
 ```bash
+./healthbuk-refresh.sh
+# or manually:
 ./healthbuk-compose.sh exec -T backend bench --site frontend migrate
 ./healthbuk-compose.sh exec -T backend bash -lc 'export PATH=$(ls -d /home/frappe/.nvm/versions/node/*/bin | tail -1):$PATH; bench build --app erpnext'
-./healthbuk-compose.sh restart backend queue-long queue-short scheduler
+./healthbuk-compose.sh restart backend queue-long queue-short scheduler frontend
 ./healthbuk-compose.sh exec -T backend bench --site frontend clear-cache
 ```
 
@@ -219,6 +222,9 @@ Update sequence (after `git fetch` + `git switch` of the new release in `healthy
   cannot reach `db`; remove them.
 - **`create-site` "succeeded" but the site is broken**: the override makes it fail loudly. Check
   `./healthbuk-compose.sh logs create-site`, fix, and run `up -d` again.
+- **502 Bad Gateway after a restart**: nginx cached the backend container's old IP. Run
+  `./healthbuk-refresh.sh --fast` (restarts `frontend` too) or
+  `./healthbuk-compose.sh restart frontend`.
 - **Port already in use**: change `HEALTHBUK_PORT` in `.env` and `./healthbuk-compose.sh up -d frontend`.
 - **Everything broken, start over**: `./healthbuk-compose.sh down`, then
   `docker volume rm frappe_docker_sites frappe_docker_db-data`, then `./healthbuk-compose.sh up -d`

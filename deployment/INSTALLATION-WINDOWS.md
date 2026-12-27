@@ -123,8 +123,8 @@ Then open <http://localhost:8080>. Login: **Administrator / admin**.
 
 The site is installed directly from the mounted `healthy-erp` code, so its schema, patches
 and HealthBuk hooks are in place from the start. The mounted repo has no built frontend
-assets, so run `.\healthbuk-migrate.ps1`, `.\healthbuk-build.ps1` and `.\healthbuk-restart.ps1`
-**once after the first start**. Without `bench build` the erpnext bundle 404s and the desk
+assets, so run `.\healthbuk-refresh.ps1` (restart + migrate + clear cache) and
+`.\healthbuk-build.ps1` **once after the first start**. Without `bench build` the erpnext bundle 404s and the desk
 throws errors like `Invalid expression set in filter ...` on unstyled pages. If you instead
 get a 500 on first login (`SessionBootFailed` / `column ... does not exist`), the site was
 created without the mounted code - the same migrate step brings it in sync.
@@ -186,6 +186,7 @@ command as a daily scheduled task and copy `backups` to an external disk.
 | Stop (data kept) | `.\healthbuk-down.ps1` |
 | Status | `.\healthbuk-status.ps1` |
 | Backup | `.\healthbuk-backup.ps1` |
+| Apply code changes | `.\healthbuk-refresh.ps1` (`-Fast` skips migrate) |
 | Update to a new ZIP | see below |
 
 Updating a client installation:
@@ -193,7 +194,7 @@ Updating a client installation:
 1. Back up: `.\healthbuk-backup.ps1`, and copy `deployment\.env` somewhere safe.
 2. Stop the stack: `.\healthbuk-down.ps1`.
 3. Extract the new ZIP over `healthy-erp` (**keep `deployment\.env`** - it is not part of the ZIP).
-4. `.\healthbuk-migrate.ps1`, `.\healthbuk-build.ps1`, `.\healthbuk-restart.ps1` (or just `.\healthbuk-up.ps1`).
+4. `.\healthbuk-refresh.ps1` and `.\healthbuk-build.ps1` (or just `.\healthbuk-up.ps1`).
 
 **Never run `docker compose ... down -v`** - it deletes the volumes with the site and database.
 
@@ -204,6 +205,8 @@ Updating a client installation:
   reach `db`; remove them.
 - **`create-site` "succeeded" but the site is broken**: the override makes it fail loudly now.
   Check `docker logs frappe_docker-create-site-1` and run `.\healthbuk-up.ps1` again after fixing.
+- **502 Bad Gateway after a restart**: nginx cached the backend container's old IP. Run
+  `.\healthbuk-refresh.ps1 -Fast` (restarts `frontend` too) or restart the `frontend` container.
 - **Port already in use**: pick another port with `.\healthbuk-set-url.ps1 -Url healthbuk.local -Port 9090`.
 - **Dashboard 500 / `SessionBootFailed` / `column "is_platform_facility" does not exist`**:
   the site schema is older than the mounted code. Run `.\healthbuk-migrate.ps1` once.
