@@ -8,6 +8,7 @@ from frappe.permissions import add_user_permission
 from frappe.utils import flt, getdate, today
 
 from erpnext.healthbuk_erp_api import (
+	create_branch,
 	create_cost_center,
 	create_item,
 	create_payment_entry,
@@ -365,6 +366,51 @@ class TestHealthBukErpSetup(ERPNextTestSuite):
 		with self.set_user(user):
 			self.assertIsNone(lookup_customer(company=self.company))
 		self.assertFalse(find_facility_party("Customer", CASH_PATIENT_NAME, self.company))
+
+	def test_create_branch_is_idempotent_and_company_scoped(self):
+		suffix = uuid.uuid4().hex[:8]
+		integration_id = f"BRANCH-{suffix}"
+		branch_name = f"Branch {suffix}"
+		payload = {"branch": branch_name, "integration_id": integration_id}
+		with self.set_user(self.integration_user):
+			first = create_branch(data=payload)
+			second = create_branch(data=payload)
+			found = find_document(
+				"Branch", integration_id=integration_id, company=self.company
+			)
+
+		self.assertFalse(first["existed"])
+		self.assertEqual(first["name"], f"{branch_name} - {ABBR}")
+		self.assertEqual(first["company"], self.company)
+		self.assertEqual(first["integration_id"], integration_id)
+		self.assertTrue(frappe.db.exists("Branch", first["name"]))
+		self.assertEqual(frappe.db.get_value("Branch", first["name"], "company"), self.company)
+		self.assertTrue(second["existed"])
+		self.assertEqual(second["name"], first["name"])
+		self.assertEqual(second["company"], self.company)
+		self.assertTrue(found["found"])
+		self.assertEqual(found["document"]["name"], first["name"])
+
+		other_company = self._create_company("HB Branch Test Facility", "HBT")
+		other_first = create_branch(data=payload, company=other_company)
+		other_second = create_branch(data=payload, company=other_company)
+		other_found = find_document(
+			"Branch", integration_id=integration_id, company=other_company
+		)
+		self.assertFalse(other_first["existed"])
+		self.assertEqual(other_first["name"], f"{branch_name} - HBT")
+		self.assertEqual(other_first["company"], other_company)
+		self.assertNotEqual(other_first["name"], first["name"])
+		self.assertTrue(other_second["existed"])
+		self.assertEqual(other_second["name"], other_first["name"])
+		self.assertTrue(other_found["found"])
+		self.assertEqual(other_found["document"]["name"], other_first["name"])
+		self.assertEqual(
+			find_document("Branch", integration_id=integration_id, company=self.company)[
+				"document"
+			]["name"],
+			first["name"],
+		)
 
 	def test_create_cost_center_uses_group_parent_and_is_idempotent(self):
 		suffix = uuid.uuid4().hex[:8]

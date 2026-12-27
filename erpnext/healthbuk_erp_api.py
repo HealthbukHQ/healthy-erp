@@ -49,6 +49,7 @@ ALLOWED_DOCTYPES = (
 	"Payment Entry",
 	"Item",
 	"Cost Center",
+	"Branch",
 )
 
 NAMING_SERIES_DEFAULTS = {
@@ -382,6 +383,8 @@ def _create_document(doctype: str, payload: dict, submit: bool = True, company: 
 		_prepare_item_payload(doctype_payload, resolved_company)
 	elif doctype == "Cost Center":
 		_prepare_cost_center_payload(doctype_payload, resolved_company)
+	elif doctype == "Branch":
+		doctype_payload["company"] = resolved_company
 	else:
 		doctype_payload["company"] = resolved_company
 		if doctype == "Payment Entry":
@@ -470,6 +473,13 @@ def create_cost_center(
 ):
 	return _create_document(
 		"Cost Center", _extract_payload(data, kwargs), submit=False, company=company
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def create_branch(data: dict | str | None = None, company: str | None = None, **kwargs):
+	return _create_document(
+		"Branch", _extract_payload(data, kwargs), submit=False, company=company
 	)
 
 

@@ -24,6 +24,7 @@ INTEGRATION_FIELDS = {
 	"Purchase Invoice": {"insert_after": "naming_series", "allow_on_submit": 1},
 	"Item": {"insert_after": "item_code"},
 	"Cost Center": {"insert_after": "cost_center_name"},
+	"Branch": {"insert_after": "branch"},
 }
 
 REVENUE_CATEGORIES = (
