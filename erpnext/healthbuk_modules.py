@@ -169,6 +169,7 @@ SUPPORT_DOCTYPES_BY_MODULE = {
 			"Item Group",
 			"Item Price",
 			"Item Tax Template",
+			"Location",
 			"Mode of Payment",
 			"Payment Term",
 			"Payment Terms Template",

@@ -237,6 +237,7 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		for master in (
 			"Customer",
 			"Item",
+			"Location",
 			"Price List",
 			"Supplier",
 			"Warehouse",
@@ -271,6 +272,8 @@ class TestHealthBukTenancy(IntegrationTestCase):
 				frappe.local.request = old_request
 			_guard_doctype_request("read", "Sales Invoice")
 			_guard_doctype_request("read", "Customer")
+			# Sales Invoice Item has an accounting-dimension Location link.
+			_guard_doctype_request("read", "Location")
 
 		# Selling only: Sales Order allowed, Accounts-only Account blocked.
 		self._set_modules(ARENA, {"Selling"})
