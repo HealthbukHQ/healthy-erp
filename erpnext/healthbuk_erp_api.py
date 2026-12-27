@@ -545,12 +545,13 @@ def _party_lookup(doctype: str, display_name: str, company: str):
 
 @frappe.whitelist(methods=["GET", "POST"])
 def get_logged_in_identity():
-	"""Return the logged-in user's name and actual email address."""
+	"""Return the logged-in user's name, actual email address and resolved company."""
 	user = frappe.session.user
 	if not user or user == "Guest":
 		frappe.throw(_("Please log in to use the ERP sync API."), frappe.PermissionError)
 	email = frappe.db.get_value("User", user, "email") or user
-	return {"user": user, "email": email}
+	company = _resolve_company(None)
+	return {"user": user, "email": email, "company": company}
 
 
 @frappe.whitelist(methods=["GET", "POST"])
