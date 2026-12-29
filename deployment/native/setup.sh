@@ -132,9 +132,16 @@ if ! command -v ansible >/dev/null 2>&1 || ! command -v fail2ban-client >/dev/nu
 fi
 bench config restart_supervisor_on_update on
 bench config restart_systemd_on_update off
+sudo -n systemctl enable --now redis-server
 sudo -n rm -f /etc/nginx/sites-enabled/default
-sudo -n "$(command -v bench)" setup production "$USER" --yes
+# Pass the frappe PATH through sudo so bench can resolve its own executable
+# when rendering supervisor commands.
+sudo -n env PATH="$PATH" "$(command -v bench)" setup production "$USER" --yes
+# Use the system Redis service instead of bench-managed Redis instances.
+bench setup supervisor --user "$USER" --yes --skip-redis
 sudo -n systemctl reload nginx
+sudo -n supervisorctl reread
+sudo -n supervisorctl update
 sudo -n supervisorctl restart all || true
 
 log "Native setup complete"

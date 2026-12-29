@@ -80,7 +80,7 @@ sudo -iu frappe
 bash /opt/healthbuk/healthy-erp/deployment/native/setup.sh
 ```
 
-`setup.sh` creates `/opt/healthbuk/frappe-bench`, links `/opt/healthbuk/healthy-erp` as `apps/erpnext` (and `/opt/healthbuk/frappe` as a sibling for the islands build), creates the `frontend` site on PostgreSQL, installs ERPNext, builds assets, and configures nginx + supervisor. It also exports `FRAPPE_BENCH_PATH` and `FRAPPE_BENCH_ROOT` in `~/.bashrc` so later manual `bench build` commands use the correct bench path.
+`setup.sh` creates `/opt/healthbuk/frappe-bench`, links `/opt/healthbuk/healthy-erp` as `apps/erpnext` (and `/opt/healthbuk/frappe` as a sibling for the islands build), creates the `frontend` site on PostgreSQL, installs ERPNext, builds assets, and configures nginx + supervisor. It also exports `FRAPPE_BENCH_PATH` and `FRAPPE_BENCH_ROOT` in `~/.bashrc` so later manual `bench build` commands use the correct bench path. Production uses the system `redis-server` service; supervisor runs the web, socketio, scheduler and worker processes.
 
 `provision.sh` changes ownership of the checkout to `frappe`. Run `git pull` and deployment scripts as the `frappe` user, not `ubuntu`, to avoid Git's `dubious ownership` error and permission problems.
 
@@ -185,6 +185,14 @@ Common fixes:
 - **`fatal: detected dubious ownership` on `git pull`:** you are running Git as `ubuntu`; switch to `sudo -iu frappe` first. Do not add `safe.directory` for the normal deploy workflow.
 - **`Cannot find package '@framework/ui'` during build:** the islands package expects `frappe` to be a sibling of the erpnext checkout. Rerun `setup.sh`/`deploy.sh` (they create `/opt/healthbuk/frappe -> /opt/healthbuk/frappe-bench/apps/frappe`), or create it manually and rebuild.
 - **Leaflet or another `@framework/ui` dependency fails to resolve during the island build:** check whether an earlier failed install modified `islands/yarn.lock` (`git status --short`). The deployment scripts now install the banking/islands subprojects with `--frozen-lockfile`; restore the lock with `git checkout -- islands/yarn.lock`, remove `islands/node_modules`, and rerun `setup.sh`.
+- **Supervisor shows `command=None` or Redis `BACKOFF` / missing config file:** run these as `frappe` in `/opt/healthbuk/frappe-bench`:
+  ```bash
+  bench setup supervisor --user frappe --yes --skip-redis
+  sudo supervisorctl reread
+  sudo supervisorctl update
+  sudo supervisorctl restart all
+  ```
+  Then check `sudo supervisorctl status` and `systemctl status redis-server`.
 - **Permission denied on deploy:** the SSH user must be `frappe` (or have write access to `/opt/healthbuk` and passwordless sudo to restart supervisor/nginx).
 - **502 / nginx error:** `sudo systemctl reload nginx`, then `sudo supervisorctl restart all`.
 - **Out of memory during build:** confirm swap is active with `swapon --show`; `t3.medium` is the practical minimum for native use.
