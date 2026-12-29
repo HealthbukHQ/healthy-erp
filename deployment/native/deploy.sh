@@ -89,7 +89,9 @@ if [ "${SKIP_DEPS:-0}" != "1" ]; then
     else
         "$BENCH_PATH/env/bin/python" -m pip install -e "$APP_PATH"
     fi
-    (cd "$APP_PATH" && yarn install --frozen-lockfile --production=false)
+    (cd "$APP_PATH" && yarn install --frozen-lockfile --production=false --ignore-scripts)
+    (cd "$APP_PATH/banking" && yarn install --frozen-lockfile --production=false)
+    (cd "$APP_PATH/islands" && yarn install --frozen-lockfile --production=false)
 else
     log "Skipping dependency install (SKIP_DEPS=1)"
 fi

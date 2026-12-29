@@ -184,6 +184,7 @@ Common fixes:
 - **Migration failure:** inspect `/home/frappe/frappe-bench/logs/` and rerun `bash deployment/native/deploy.sh main`.
 - **`fatal: detected dubious ownership` on `git pull`:** you are running Git as `ubuntu`; switch to `sudo -iu frappe` first. Do not add `safe.directory` for the normal deploy workflow.
 - **`Cannot find package '@framework/ui'` during build:** the islands package expects `frappe` to be a sibling of the erpnext checkout. Rerun `setup.sh`/`deploy.sh` (they create `/opt/healthbuk/frappe -> /opt/healthbuk/frappe-bench/apps/frappe`), or create it manually and rebuild.
+- **Leaflet or another `@framework/ui` dependency fails to resolve during the island build:** check whether an earlier failed install modified `islands/yarn.lock` (`git status --short`). The deployment scripts now install the banking/islands subprojects with `--frozen-lockfile`; restore the lock with `git checkout -- islands/yarn.lock`, remove `islands/node_modules`, and rerun `setup.sh`.
 - **Permission denied on deploy:** the SSH user must be `frappe` (or have write access to `/opt/healthbuk` and passwordless sudo to restart supervisor/nginx).
 - **502 / nginx error:** `sudo systemctl reload nginx`, then `sudo supervisorctl restart all`.
 - **Out of memory during build:** confirm swap is active with `swapon --show`; `t3.medium` is the practical minimum for native use.

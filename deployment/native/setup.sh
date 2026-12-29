@@ -88,7 +88,9 @@ fi
 
 log "Installing Python and Node dependencies"
 uv pip install --python "$BENCH_PATH/env/bin/python" -e "$APP_PATH"
-(cd "$APP_PATH" && yarn install --frozen-lockfile --production=false)
+(cd "$APP_PATH" && yarn install --frozen-lockfile --production=false --ignore-scripts)
+(cd "$APP_PATH/banking" && yarn install --frozen-lockfile --production=false)
+(cd "$APP_PATH/islands" && yarn install --frozen-lockfile --production=false)
 
 log "Configuring bench database and Redis connections"
 bench set-config -g db_host 127.0.0.1
