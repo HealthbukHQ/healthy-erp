@@ -130,8 +130,10 @@ if ! command -v ansible >/dev/null 2>&1 || ! command -v fail2ban-client >/dev/nu
     sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update
     sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y ansible fail2ban
 fi
+bench config restart_supervisor_on_update on
+bench config restart_systemd_on_update off
 sudo -n rm -f /etc/nginx/sites-enabled/default
-sudo -n "$(command -v bench)" setup production "$USER"
+sudo -n "$(command -v bench)" setup production "$USER" --yes
 sudo -n systemctl reload nginx
 sudo -n supervisorctl restart all || true
 
