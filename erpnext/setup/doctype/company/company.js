@@ -384,11 +384,8 @@ erpnext.company.copy_integration_value = function (value) {
 		});
 		return;
 	}
+	// Frappe's helper already shows the "Copied to clipboard." alert.
 	frappe.utils.copy_to_clipboard(value);
-	frappe.show_alert({
-		message: __("Copied to clipboard."),
-		indicator: "green",
-	});
 };
 
 erpnext.company.fetch_integration_credentials = function (frm) {
@@ -459,79 +456,163 @@ erpnext.company.setup_healthbuk_integration = function (frm) {
 	erpnext.company.sync_healthbuk_rotate_button(frm);
 };
 
+erpnext.company.ensure_healthbuk_integration_action_styles = function () {
+	if (document.getElementById("healthbuk-integration-actions-style")) {
+		return;
+	}
+	$(`<style id="healthbuk-integration-actions-style">
+		.healthbuk-has-actions .control-input-wrapper { position: relative; }
+		.healthbuk-field-actions {
+			position: absolute;
+			top: 3px;
+			right: 6px;
+			display: flex;
+			gap: 2px;
+			z-index: 2;
+		}
+		.healthbuk-field-actions .btn {
+			background: transparent;
+			border: 0;
+			padding: 3px 5px;
+			line-height: 1;
+			color: var(--text-muted, #6c757d);
+		}
+		.healthbuk-field-actions .btn:hover {
+			background: var(--control-bg, #f4f5f6);
+			color: var(--text-color, #1f272e);
+		}
+		.healthbuk-has-actions .control-input input,
+		.healthbuk-has-actions .control-value { padding-right: 38px !important; }
+		.healthbuk-has-two-actions .control-input input,
+		.healthbuk-has-two-actions .control-value { padding-right: 66px !important; }
+	</style>`).appendTo("head");
+};
+
 erpnext.company.setup_healthbuk_integration_actions = function (frm) {
 	const secretField = frm.fields_dict.integration_secret_key;
 	if (!secretField || !secretField.$wrapper) {
 		return;
 	}
-	let $actions = secretField.$wrapper.find(".healthbuk-integration-actions");
-	if (!$actions.length) {
-		$actions = $(`
-			<div class="healthbuk-integration-actions small" style="margin-top: 6px;">
-				<p class="text-muted" style="margin-bottom: 6px;">${frappe.utils.escape_html(
+	erpnext.company.ensure_healthbuk_integration_action_styles();
+	secretField.$wrapper.find(".healthbuk-integration-actions").remove();
+
+	const handle_action = function (action) {
+		if (action === "copy-email") {
+			erpnext.company.copy_integration_value(frm.doc.integration_email);
+		} else if (action === "copy-public-key") {
+			erpnext.company.copy_integration_value(frm.doc.integration_public_key);
+		} else if (action === "show-secret-key" || action === "copy-secret-key") {
+			erpnext.company
+				.fetch_integration_credentials(frm)
+				.then((data) => {
+					const secret = data && data.integration_secret_key;
+					if (action === "copy-secret-key") {
+						erpnext.company.copy_integration_value(secret);
+						return;
+					}
+					if (!secret) {
+						erpnext.company.copy_integration_value(secret);
+						return;
+					}
+					frappe.msgprint({
+						title: __("Integration Secret Key"),
+						indicator: "orange",
+						message: `<div style="word-break: break-all;"><code>${frappe.utils.escape_html(
+							secret
+						)}</code></div>`,
+					});
+				})
+				.catch(() => {
+					frappe.show_alert({
+						message: __("Could not load integration credentials."),
+						indicator: "red",
+					});
+				});
+		}
+	};
+
+	const add_field_action = function (fieldname, action, icon, label) {
+		const field = frm.fields_dict[fieldname];
+		if (!field || !field.$wrapper) {
+			return;
+		}
+		const $wrapper = field.$wrapper;
+		let $actions = $wrapper.find(".healthbuk-field-actions");
+		if (!$actions.length) {
+			$actions = $(
+				`<div class="healthbuk-field-actions" data-fieldname="${frappe.utils.escape_html(
+					fieldname
+				)}"></div>`
+			);
+			$wrapper.find(".control-input-wrapper").first().append($actions);
+			$wrapper.addClass("healthbuk-has-actions");
+		}
+		let $button = $actions.find(`button[data-action="${action}"]`);
+		if (!$button.length) {
+			$button = $(
+				`<button type="button" class="btn" data-action="${frappe.utils.escape_html(
+					action
+				)}" title="${frappe.utils.escape_html(label)}" aria-label="${frappe.utils.escape_html(
+					label
+				)}">${frappe.utils.icon(icon, "sm")}</button>`
+			);
+			$button.on("click", function (event) {
+				event.preventDefault();
+				handle_action(action);
+			});
+			$actions.append($button);
+			$wrapper.toggleClass("healthbuk-has-two-actions", $actions.children().length > 1);
+		}
+	};
+
+	add_field_action("integration_email", "copy-email", "copy", __("Copy Email"));
+	add_field_action(
+		"integration_public_key",
+		"copy-public-key",
+		"copy",
+		__("Copy Public Key")
+	);
+	add_field_action(
+		"integration_secret_key",
+		"show-secret-key",
+		"eye",
+		__("Show Secret Key")
+	);
+	add_field_action(
+		"integration_secret_key",
+		"copy-secret-key",
+		"copy",
+		__("Copy Secret Key")
+	);
+
+	let $note = secretField.$wrapper.find(".healthbuk-integration-note");
+	if (!$note.length) {
+		$note = $(`
+			<p class="healthbuk-integration-note text-muted small" style="margin-top: 6px;">
+				${frappe.utils.escape_html(
 					__(
 						"Use these details to connect HealthBuk apps to this facility. Only the HealthBuk superadmin can change them."
 					)
-				)}</p>
-				<div class="btn-group btn-group-xs">
-					<button type="button" class="btn btn-default" data-action="copy-email">${__(
-						"Copy Email"
-					)}</button>
-					<button type="button" class="btn btn-default" data-action="copy-public-key">${__(
-						"Copy Public Key"
-					)}</button>
-					<button type="button" class="btn btn-default" data-action="show-secret-key">${__(
-						"Show Secret Key"
-					)}</button>
-					<button type="button" class="btn btn-default" data-action="copy-secret-key">${__(
-						"Copy Secret Key"
-					)}</button>
-				</div>
-			</div>
+				)}
+			</p>
 		`);
-		$actions.on("click", "button[data-action]", function (event) {
-			event.preventDefault();
-			const action = $(this).data("action");
-			if (action === "copy-email") {
-				erpnext.company.copy_integration_value(frm.doc.integration_email);
-			} else if (action === "copy-public-key") {
-				erpnext.company.copy_integration_value(frm.doc.integration_public_key);
-			} else if (action === "show-secret-key" || action === "copy-secret-key") {
-				erpnext.company
-					.fetch_integration_credentials(frm)
-					.then((data) => {
-						const secret = data && data.integration_secret_key;
-						if (action === "copy-secret-key") {
-							erpnext.company.copy_integration_value(secret);
-							return;
-						}
-						if (!secret) {
-							erpnext.company.copy_integration_value(secret);
-							return;
-						}
-						frappe.msgprint({
-							title: __("Integration Secret Key"),
-							indicator: "orange",
-							message: `<div style="word-break: break-all;"><code>${frappe.utils.escape_html(
-								secret
-							)}</code></div>`,
-						});
-					})
-					.catch(() => {
-						frappe.show_alert({
-							message: __("Could not load integration credentials."),
-							indicator: "red",
-						});
-					});
-			}
-		});
-		secretField.$wrapper.append($actions);
+		secretField.$wrapper.append($note);
 	}
 	const hasCredentials =
 		!frm.is_new() &&
 		frm.doc.integration_enabled === "Yes" &&
 		!!frm.doc.integration_user;
-	$actions.toggle(hasCredentials);
+	[
+		"integration_email",
+		"integration_public_key",
+		"integration_secret_key",
+	].forEach((fieldname) => {
+		const field = frm.fields_dict[fieldname];
+		if (field && field.$wrapper) {
+			field.$wrapper.find(".healthbuk-field-actions").toggle(hasCredentials);
+		}
+	});
+	$note.toggle(hasCredentials);
 };
 
 erpnext.company.sync_healthbuk_rotate_button = function (frm) {
