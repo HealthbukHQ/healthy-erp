@@ -94,6 +94,11 @@ services:
     restart: unless-stopped
     deploy:
       restart_policy: !reset
+    environment:
+      # Trust X-Forwarded-Proto from cloudflared (or another TLS proxy) so both
+      # nginx's Socket.IO origin check and Frappe's generated URLs use https
+      # through a tunnel. Direct HTTP access (no header) still resolves to http.
+      TRUST_UPSTREAM_FORWARDED_PROTO: "on"
     volumes:
       # nginx serves /assets/erpnext from this path; mount the checkout so
       # rebranded images and built assets are visible without rebuilding the image.
