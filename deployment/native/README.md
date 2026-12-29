@@ -80,7 +80,7 @@ sudo -iu frappe
 bash /opt/healthbuk/healthy-erp/deployment/native/setup.sh
 ```
 
-`setup.sh` creates `/opt/healthbuk/frappe-bench`, links `/opt/healthbuk/healthy-erp` as `apps/erpnext` (and `/opt/healthbuk/frappe` as a sibling for the islands build), creates the `frontend` site on PostgreSQL, installs ERPNext, builds assets, and configures nginx + supervisor. It also exports `FRAPPE_BENCH_PATH` in `~/.bashrc` so later manual `bench build` commands use the correct bench path.
+`setup.sh` creates `/opt/healthbuk/frappe-bench`, links `/opt/healthbuk/healthy-erp` as `apps/erpnext` (and `/opt/healthbuk/frappe` as a sibling for the islands build), creates the `frontend` site on PostgreSQL, installs ERPNext, builds assets, and configures nginx + supervisor. It also exports `FRAPPE_BENCH_PATH` and `FRAPPE_BENCH_ROOT` in `~/.bashrc` so later manual `bench build` commands use the correct bench path.
 
 `provision.sh` changes ownership of the checkout to `frappe`. Run `git pull` and deployment scripts as the `frappe` user, not `ubuntu`, to avoid Git's `dubious ownership` error and permission problems.
 

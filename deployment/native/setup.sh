@@ -27,9 +27,10 @@ DB_ROOT_USERNAME="${DB_ROOT_USERNAME:-postgres}"
 
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
 export FRAPPE_BENCH_PATH="$BENCH_PATH"
+export FRAPPE_BENCH_ROOT="$BENCH_PATH"
 
-if ! grep -q 'FRAPPE_BENCH_PATH' "$HOME/.bashrc" 2>/dev/null; then
-    printf '\nexport FRAPPE_BENCH_PATH="%s"\n' "$BENCH_PATH" >> "$HOME/.bashrc"
+if ! grep -q 'FRAPPE_BENCH_ROOT' "$HOME/.bashrc" 2>/dev/null; then
+    printf '\nexport FRAPPE_BENCH_PATH="%s"\nexport FRAPPE_BENCH_ROOT="%s"\n' "$BENCH_PATH" "$BENCH_PATH" >> "$HOME/.bashrc"
 fi
 
 log() {
