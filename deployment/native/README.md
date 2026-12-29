@@ -53,7 +53,7 @@ sudo DEPLOY_PUBLIC_KEY="$(cat ~/healthbuk_deploy.pub)" bash deployment/native/pr
 
 `provision.sh`:
 
-- installs system packages, PostgreSQL, Redis, nginx, supervisor
+- installs system packages, PostgreSQL, Redis, nginx, supervisor, Ansible and fail2ban
 - creates a 4 GB swap file
 - installs Node.js 24, Yarn, `uv`, Python 3.14 and `bench`
 - creates the `frappe` user with sudo access

@@ -125,6 +125,11 @@ bench --site "$SITE_NAME" migrate
 bench build --app erpnext
 
 log "Configuring production nginx and supervisor services"
+if ! command -v ansible >/dev/null 2>&1 || ! command -v fail2ban-client >/dev/null 2>&1; then
+    log "Installing ansible and fail2ban"
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update
+    sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y ansible fail2ban
+fi
 sudo -n rm -f /etc/nginx/sites-enabled/default
 sudo -n "$(command -v bench)" setup production "$USER"
 sudo -n systemctl reload nginx

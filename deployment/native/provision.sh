@@ -52,7 +52,7 @@ apt-get install -y --no-install-recommends \
     libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info \
     libc6-dev libsqlite3-dev \
     postgresql postgresql-contrib redis-server nginx supervisor \
-    ufw
+    ansible fail2ban ufw
 
 if apt-cache show wkhtmltopdf >/dev/null 2>&1; then
     apt-get install -y --no-install-recommends wkhtmltopdf || true
