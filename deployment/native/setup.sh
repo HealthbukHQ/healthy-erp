@@ -70,6 +70,12 @@ if [ ! -L "$BENCH_PATH/apps/erpnext" ] || [ "$(readlink -f "$BENCH_PATH/apps/erp
     rm -rf "$BENCH_PATH/apps/erpnext"
     ln -s "$APP_PATH" "$BENCH_PATH/apps/erpnext"
 fi
+# erpnext's islands package links to ../../frappe/ui, which expects frappe
+# to be a sibling of the app checkout. Expose it next to the external repo.
+FRAPPE_SIBLING="$(dirname "$APP_PATH")/frappe"
+if [ ! -d "$FRAPPE_SIBLING" ]; then
+    ln -sfn "$BENCH_PATH/apps/frappe" "$FRAPPE_SIBLING"
+fi
 APP_FILE="$BENCH_PATH/sites/apps.txt"
 touch "$APP_FILE"
 if ! grep -qx 'erpnext' "$APP_FILE"; then

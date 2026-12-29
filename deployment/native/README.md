@@ -80,7 +80,9 @@ sudo -iu frappe
 bash /opt/healthbuk/healthy-erp/deployment/native/setup.sh
 ```
 
-`setup.sh` creates `/opt/healthbuk/frappe-bench`, links `/opt/healthbuk/healthy-erp` as `apps/erpnext`, creates the `frontend` site on PostgreSQL, installs ERPNext, builds assets, and configures nginx + supervisor.
+`setup.sh` creates `/opt/healthbuk/frappe-bench`, links `/opt/healthbuk/healthy-erp` as `apps/erpnext` (and `/opt/healthbuk/frappe` as a sibling for the islands build), creates the `frontend` site on PostgreSQL, installs ERPNext, builds assets, and configures nginx + supervisor. It also exports `FRAPPE_BENCH_PATH` in `~/.bashrc` so later manual `bench build` commands use the correct bench path.
+
+`provision.sh` changes ownership of the checkout to `frappe`. Run `git pull` and deployment scripts as the `frappe` user, not `ubuntu`, to avoid Git's `dubious ownership` error and permission problems.
 
 Check the generated credentials:
 
@@ -94,7 +96,7 @@ Open the server URL:
 http://<EC2_PUBLIC_IP>
 ```
 
-Log in as `Administrator` using `ADMIN_PASSWORD` from that file, then change the password.
+Log in as `Administrator` using the generated `ADMIN_PASSWORD` from that file (not necessarily `admin`). On first login, complete the ERPNext setup wizard (company, country, currency, etc.) and change the Administrator password immediately.
 
 ## 5. Install GitHub Actions secrets
 
@@ -180,6 +182,8 @@ bash /opt/healthbuk/healthy-erp/deployment/native/refresh.sh
 Common fixes:
 
 - **Migration failure:** inspect `/home/frappe/frappe-bench/logs/` and rerun `bash deployment/native/deploy.sh main`.
+- **`fatal: detected dubious ownership` on `git pull`:** you are running Git as `ubuntu`; switch to `sudo -iu frappe` first. Do not add `safe.directory` for the normal deploy workflow.
+- **`Cannot find package '@framework/ui'` during build:** the islands package expects `frappe` to be a sibling of the erpnext checkout. Rerun `setup.sh`/`deploy.sh` (they create `/opt/healthbuk/frappe -> /opt/healthbuk/frappe-bench/apps/frappe`), or create it manually and rebuild.
 - **Permission denied on deploy:** the SSH user must be `frappe` (or have write access to `/opt/healthbuk` and passwordless sudo to restart supervisor/nginx).
 - **502 / nginx error:** `sudo systemctl reload nginx`, then `sudo supervisorctl restart all`.
 - **Out of memory during build:** confirm swap is active with `swapon --show`; `t3.medium` is the practical minimum for native use.

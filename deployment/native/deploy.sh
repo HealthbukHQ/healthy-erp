@@ -74,6 +74,13 @@ log "Deployed commit: $(git -C "$APP_PATH" log -1 --oneline)"
 
 cd "$BENCH_PATH"
 
+# erpnext's islands package links to ../../frappe/ui. Keep frappe available
+# as a sibling of an external app checkout.
+FRAPPE_SIBLING="$(dirname "$APP_PATH")/frappe"
+if [ ! -d "$FRAPPE_SIBLING" ]; then
+    ln -sfn "$BENCH_PATH/apps/frappe" "$FRAPPE_SIBLING"
+fi
+
 if [ "${SKIP_DEPS:-0}" != "1" ]; then
     log "Installing Python and Node dependencies"
     if command -v uv >/dev/null 2>&1; then
