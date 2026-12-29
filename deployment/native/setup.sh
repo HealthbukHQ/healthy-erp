@@ -42,7 +42,11 @@ if [ -z "${DB_ROOT_PASSWORD:-}" ] || [ -z "${ADMIN_PASSWORD:-}" ]; then
 fi
 
 log "Preparing bench at $BENCH_PATH"
-if [ ! -d "$BENCH_PATH" ]; then
+if [ ! -x "$BENCH_PATH/env/bin/python" ] || [ ! -d "$BENCH_PATH/apps/frappe" ]; then
+    if [ -d "$BENCH_PATH" ]; then
+        log "Removing incomplete bench directory at $BENCH_PATH"
+        rm -rf "$BENCH_PATH"
+    fi
     mkdir -p "$(dirname "$BENCH_PATH")"
     PYTHON_BIN=$(UV_PYTHON_INSTALL_DIR="$UV_PYTHON_INSTALL_DIR" uv python find "$PYTHON_VERSION")
     cd "$(dirname "$BENCH_PATH")"
@@ -61,7 +65,14 @@ if [ ! -L "$BENCH_PATH/apps/erpnext" ] || [ "$(readlink -f "$BENCH_PATH/apps/erp
     rm -rf "$BENCH_PATH/apps/erpnext"
     ln -s "$APP_PATH" "$BENCH_PATH/apps/erpnext"
 fi
-grep -qx 'erpnext' "$BENCH_PATH/sites/apps.txt" 2>/dev/null || echo 'erpnext' >> "$BENCH_PATH/sites/apps.txt"
+APP_FILE="$BENCH_PATH/sites/apps.txt"
+touch "$APP_FILE"
+if ! grep -qx 'erpnext' "$APP_FILE"; then
+    if [ -s "$APP_FILE" ] && [ -n "$(tail -c 1 "$APP_FILE")" ]; then
+        printf '\n' >> "$APP_FILE"
+    fi
+    printf 'erpnext\n' >> "$APP_FILE"
+fi
 
 log "Installing Python and Node dependencies"
 uv pip install --python "$BENCH_PATH/env/bin/python" -e "$APP_PATH"
@@ -80,7 +91,11 @@ bench set-config -g webserver_host 127.0.0.1
 bench set-config -gp webserver_port 8000
 
 log "Creating site $SITE_NAME"
-if [ ! -d "$BENCH_PATH/sites/$SITE_NAME" ]; then
+if [ ! -f "$BENCH_PATH/sites/$SITE_NAME/site_config.json" ]; then
+    if [ -d "$BENCH_PATH/sites/$SITE_NAME" ]; then
+        log "Removing incomplete site directory at $BENCH_PATH/sites/$SITE_NAME"
+        rm -rf "$BENCH_PATH/sites/$SITE_NAME"
+    fi
     bench new-site "$SITE_NAME" \
         --db-type postgres \
         --db-root-username "$DB_ROOT_USERNAME" \

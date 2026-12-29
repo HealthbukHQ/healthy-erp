@@ -45,9 +45,9 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get upgrade -y
 apt-get install -y --no-install-recommends \
-    build-essential ca-certificates curl git gnupg jq software-properties-common \
+    build-essential ca-certificates curl git gnupg jq pkg-config software-properties-common \
     python3 python3-dev python3-venv python3-pip \
-    libffi-dev libssl-dev zlib1g-dev libjpeg-dev libpq-dev \
+    libffi-dev libssl-dev zlib1g-dev libjpeg-dev libpq-dev libmariadb-dev \
     libxrender1 libxext6 libfontconfig1 libfreetype6 \
     libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 shared-mime-info \
     libc6-dev libsqlite3-dev \
