@@ -74,7 +74,8 @@ button. Licence-key enforcement is not implemented yet; see
 | `healthbuk-restart.ps1` | Reload app + frontend containers after Python edits |
 | `healthbuk-migrate.ps1` | Run DB migrations after pulling code / DocType changes |
 | `healthbuk-refresh.ps1` / `.sh` | One-command apply changes: restart, migrate, clear cache (`-Fast` / `--fast` skips migrate) |
-| `deploy.sh` | Server deploy from GitHub: pull branch, migrate, build, restart, health-check |
+| `deploy.sh` | Docker server deploy from GitHub: pull branch, migrate, build, restart, health-check |
+| `native/` | Native non-Docker Ubuntu/AWS setup, deploy, refresh, backup scripts and guide |
 | `healthbuk-build.ps1` | Rebuild JS/CSS assets |
 | `healthbuk-backup.ps1` / `.sh` | Backup site + files |
 | `healthbuk-set-url.ps1` | Set URL + port, update hosts file, open the firewall |
@@ -146,7 +147,7 @@ Keep `upstream` (frappe/erpnext) rebased in regularly: `git fetch upstream && gi
 
 ## GitHub Actions deploy (AWS)
 
-`.github/workflows/deploy-aws.yml` deploys on pushes to `main` (and can be run manually for any branch). It SSHes into the AWS server, updates the checkout, and runs `deployment/deploy.sh`.
+`.github/workflows/deploy-aws.yml` deploys the **native non-Docker** stack on pushes to `main` (and can be run manually for any branch). It SSHes into the AWS server, updates the checkout, and runs `deployment/native/deploy.sh`. See `deployment/native/README.md` for instance creation and first-time setup.
 
 Add these repository secrets in GitHub:
 
@@ -157,6 +158,8 @@ Add these repository secrets in GitHub:
 | `AWS_SSH_KEY` | yes | Private key for that user |
 | `AWS_PORT` | no | SSH port (default `22`) |
 | `DEPLOY_PATH` | no | Repo checkout path on the server (default `/opt/healthbuk/healthy-erp`) |
+
+The workflow expects the server to be set up with `deployment/native/provision.sh` and `deployment/native/setup.sh`, and `AWS_USER` should be `frappe`.
 
 Run it manually with: **Actions → Deploy to AWS → Run workflow**.
 

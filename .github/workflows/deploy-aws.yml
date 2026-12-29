@@ -68,8 +68,9 @@ jobs:
           cd "$deploy_path"
 
           # Bootstrap the first GitHub Actions deploy on a server checkout that
-          # predates deployment/deploy.sh.
-          if [ ! -f deployment/deploy.sh ]; then
+          # predates deployment/native/deploy.sh.
+          native_deploy="$deploy_path/deployment/native/deploy.sh"
+          if [ ! -f "$native_deploy" ]; then
             git fetch origin "refs/heads/$deploy_branch:refs/remotes/origin/$deploy_branch"
             if git show-ref --verify --quiet "refs/heads/$deploy_branch"; then
               git switch "$deploy_branch"
@@ -79,6 +80,5 @@ jobs:
             git merge --ff-only "origin/$deploy_branch"
           fi
 
-          cd deployment
-          DEPLOY_BRANCH="$deploy_branch" bash ./deploy.sh "$deploy_branch"
+          DEPLOY_BRANCH="$deploy_branch" bash "$native_deploy" "$deploy_branch"
           REMOTE
