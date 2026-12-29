@@ -74,6 +74,7 @@ button. Licence-key enforcement is not implemented yet; see
 | `healthbuk-restart.ps1` | Reload app + frontend containers after Python edits |
 | `healthbuk-migrate.ps1` | Run DB migrations after pulling code / DocType changes |
 | `healthbuk-refresh.ps1` / `.sh` | One-command apply changes: restart, migrate, clear cache (`-Fast` / `--fast` skips migrate) |
+| `deploy.sh` | Server deploy from GitHub: pull branch, migrate, build, restart, health-check |
 | `healthbuk-build.ps1` | Rebuild JS/CSS assets |
 | `healthbuk-backup.ps1` / `.sh` | Backup site + files |
 | `healthbuk-set-url.ps1` | Set URL + port, update hosts file, open the firewall |
@@ -142,6 +143,22 @@ When you later get a real server, the same branch should be what runs there:
 3. Run migrate + build there and restart its containers
 
 Keep `upstream` (frappe/erpnext) rebased in regularly: `git fetch upstream && git rebase upstream/develop`.
+
+## GitHub Actions deploy (AWS)
+
+`.github/workflows/deploy-aws.yml` deploys on pushes to `main` (and can be run manually for any branch). It SSHes into the AWS server, updates the checkout, and runs `deployment/deploy.sh`.
+
+Add these repository secrets in GitHub:
+
+| Secret | Required | Meaning |
+| --- | --- | --- |
+| `AWS_HOST` | yes | Server hostname or IP |
+| `AWS_USER` | yes | SSH user |
+| `AWS_SSH_KEY` | yes | Private key for that user |
+| `AWS_PORT` | no | SSH port (default `22`) |
+| `DEPLOY_PATH` | no | Repo checkout path on the server (default `/opt/healthbuk/healthy-erp`) |
+
+Run it manually with: **Actions → Deploy to AWS → Run workflow**.
 
 ## Backups
 

@@ -186,17 +186,24 @@ Copies a database + files backup to `deployment/backups`. Daily cron example (`c
 | Logs | `./healthbuk-compose.sh logs -f backend` |
 | Backup | `./healthbuk-backup.sh` |
 | Apply code changes | `./healthbuk-refresh.sh` (`--fast` skips migrate) |
+| Deploy from GitHub | `bash ./deploy.sh [branch]` |
 
-Update sequence (after `git fetch` + `git switch` of the new release in `healthy-erp`):
+Deploy sequence (pull from GitHub, migrate, build, restart, health-check):
 
 ```bash
-./healthbuk-refresh.sh
+cd /opt/healthbuk/healthy-erp/deployment
+bash ./deploy.sh                    # deploy current branch
+bash ./deploy.sh develop            # deploy a specific branch
 # or manually:
+git -C .. fetch origin develop && git -C .. merge --ff-only origin/develop
+./healthbuk-compose.sh up -d
 ./healthbuk-compose.sh exec -T backend bench --site frontend migrate
 ./healthbuk-compose.sh exec -T backend bash -lc 'export PATH=$(ls -d /home/frappe/.nvm/versions/node/*/bin | tail -1):$PATH; bench build --app erpnext'
 ./healthbuk-compose.sh restart backend queue-long queue-short scheduler frontend
 ./healthbuk-compose.sh exec -T backend bench --site frontend clear-cache
 ```
+
+`deploy.sh` refuses to run with tracked local changes, updates with fast-forward only, and supports `SITE`, `DEPLOY_BRANCH`, `SKIP_MIGRATE=1`, and `SKIP_BUILD=1`.
 
 **Never run `docker compose ... down -v`** - it deletes the volumes with the site and database.
 
