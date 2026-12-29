@@ -26,6 +26,11 @@ HEALTHBUK_DEPLOYMENT_MODE="${HEALTHBUK_DEPLOYMENT_MODE:-cloud}"
 DB_ROOT_USERNAME="${DB_ROOT_USERNAME:-postgres}"
 
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+export FRAPPE_BENCH_PATH="$BENCH_PATH"
+
+if ! grep -q 'FRAPPE_BENCH_PATH' "$HOME/.bashrc" 2>/dev/null; then
+    printf '\nexport FRAPPE_BENCH_PATH="%s"\n' "$BENCH_PATH" >> "$HOME/.bashrc"
+fi
 
 log() {
     printf '\n==> %s\n' "$*"

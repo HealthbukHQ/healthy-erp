@@ -33,6 +33,7 @@ PORT="${NATIVE_HTTP_PORT:-80}"
 BRANCH="${1:-${DEPLOY_BRANCH:-}}"
 
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+export FRAPPE_BENCH_PATH="$BENCH_PATH"
 
 log() {
     printf '\n==> %s\n' "$*"

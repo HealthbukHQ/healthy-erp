@@ -17,6 +17,7 @@ BENCH_PATH="${BENCH_PATH:-/opt/healthbuk/frappe-bench}"
 SITE_NAME="${SITE_NAME:-frontend}"
 
 export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+export FRAPPE_BENCH_PATH="$BENCH_PATH"
 cd "$BENCH_PATH"
 
 echo "Clearing cache..."
