@@ -1445,6 +1445,68 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		self.assertEqual(bootinfo["home_shell"], "Accounts")
 		self.assertNotIn("Selling", bootinfo["module_app"])
 
+	def test_facility_boot_dashboard_route_is_their_nearest_dashboard(self):
+		arena_admin = self._make_user(
+			"_hb_dashboard_route_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		facility_user = self._make_user(
+			"_hb_dashboard_route_user@example.com",
+			[FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		superadmin = self._make_user(
+			"_hb_dashboard_route_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		self._set_modules(ARENA, {"Accounts"})
+
+		new_boot = lambda: {
+			"user": {},
+			"module_sidebars": {
+				"Accounts": {
+					"name": "Accounts",
+					"module": "Accounts",
+					"items": [
+						{
+							"type": "Link",
+							"label": "Home",
+							"link_type": "Workspace",
+							"link_to": "Accounting",
+						},
+						{"type": "Link", "label": "Account", "link_type": "DocType", "link_to": "Account"},
+					],
+					"workspaces": ["Invoicing", "Accounting"],
+				}
+			},
+			"workspaces": {
+				"pages": [
+					{"name": "Invoicing", "module": "Accounts", "title": "Invoicing", "public": 1},
+					{"name": "Accounting", "module": "Accounts", "title": "Accounting", "public": 1},
+				]
+			},
+			"home_shell": "Accounts",
+		}
+
+		with self.set_user(arena_admin):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertTrue(bootinfo["healthbuk_is_facility_user"])
+			self.assertEqual(bootinfo["healthbuk_dashboard_route"], "/desk/accounts/accounting")
+
+		with self.set_user(facility_user):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertTrue(bootinfo["healthbuk_is_facility_user"])
+			self.assertEqual(bootinfo["healthbuk_dashboard_route"], "/desk/accounts/invoicing")
+
+		with self.set_user(superadmin):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertFalse(bootinfo["healthbuk_is_facility_user"])
+			self.assertIsNone(bootinfo["healthbuk_dashboard_route"])
+
 	def test_platform_admin_boot_fills_missing_default_company_for_dashboard_filters(self):
 		superadmin = self._make_user(
 			"_hb_dashboard_boot_super@example.com",

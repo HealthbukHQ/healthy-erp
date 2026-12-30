@@ -22,6 +22,7 @@ The rules are enforced on the server:
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import unquote
 
 import frappe
@@ -2614,6 +2615,98 @@ def before_request():
 # ---------------------------------------------------------------------------
 
 
+def _desk_route_slug(value: str | None) -> str:
+	return (value or "").strip().lower().replace(" ", "-")
+
+
+def _desk_shell_slug(value: str | None) -> str:
+	return re.sub(r"\s+", "-", (value or "").lower().replace("&", " and ").strip())
+
+
+def _in_desk_shell(path: str, shell: str | None) -> str:
+	if not shell or not path or not path.startswith("/desk/"):
+		return path
+	rest = path[len("/desk/") :]
+	match = re.search(r"[?#]", rest)
+	if match:
+		route, suffix = rest[: match.start()], rest[match.start() :]
+	else:
+		route, suffix = rest, ""
+	slug = _desk_shell_slug(shell)
+	if route == slug or route.startswith(slug + "/"):
+		return path
+	return f"/desk/{slug}/{route}{suffix}"
+
+
+def _desk_workspace_route(name: str, shell: str, bootinfo: dict) -> str:
+	pages = {
+		page.get("name"): page
+		for page in ((bootinfo.get("workspaces") or {}).get("pages") or [])
+		if isinstance(page, dict) and page.get("name")
+	}
+	page = pages.get(name)
+	title = (page or {}).get("title") or name
+	public = True if page is None else bool(page.get("public", 1))
+	path = f"/desk/{_desk_route_slug(name)}"
+	if not public:
+		path = f"/desk/private/{_desk_route_slug(title)}"
+	return _in_desk_shell(path, shell)
+
+
+def _desk_sidebar_item_route(item: dict, shell: str, bootinfo: dict) -> str | None:
+	if item.get("type") not in (None, "Link"):
+		return None
+	link_type = item.get("link_type")
+	link_to = item.get("link_to")
+	if link_type == "Workspace" and link_to:
+		return _desk_workspace_route(link_to, shell, bootinfo)
+	if link_type == "DocType" and link_to:
+		return _in_desk_shell(f"/desk/{_desk_route_slug(link_to)}", shell)
+	if link_type == "Page" and link_to:
+		return _in_desk_shell(f"/desk/{_desk_route_slug(link_to)}", shell)
+	if link_type == "Dashboard" and link_to:
+		return _in_desk_shell(f"/desk/dashboard-view/{_desk_route_slug(link_to)}", shell)
+	if link_type == "URL":
+		return item.get("url") or None
+	return None
+
+
+def _resolve_dashboard_route(bootinfo: dict) -> str | None:
+	sidebars = bootinfo.get("module_sidebars")
+	if not isinstance(sidebars, dict) or not sidebars:
+		return None
+	home_shell = bootinfo.get("home_shell")
+	if home_shell not in sidebars:
+		home_shell = next(iter(sidebars), None)
+	if not home_shell:
+		return None
+
+	default_workspace = ((bootinfo.get("user") or {}).get("default_workspace") or {}).get("name")
+	if default_workspace:
+		shell = None
+		if default_workspace in ((sidebars.get(home_shell) or {}).get("workspaces") or []):
+			shell = home_shell
+		else:
+			for name, entry in sidebars.items():
+				if isinstance(entry, dict) and default_workspace in (entry.get("workspaces") or []):
+					shell = name
+					break
+		if shell:
+			return _desk_workspace_route(default_workspace, shell, bootinfo)
+
+	for item in (sidebars.get(home_shell) or {}).get("items") or []:
+		if not isinstance(item, dict):
+			continue
+		route = _desk_sidebar_item_route(item, home_shell, bootinfo)
+		if route:
+			return route
+
+	for workspace in (sidebars.get(home_shell) or {}).get("workspaces") or []:
+		if workspace:
+			return _desk_workspace_route(workspace, home_shell, bootinfo)
+	return None
+
+
 def _filter_bootinfo(bootinfo=None, **kwargs):
 	bootinfo = bootinfo or kwargs.get("bootinfo")
 	if not bootinfo or not isinstance(bootinfo, dict):
@@ -2623,6 +2716,9 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 		bootinfo["healthbuk_can_manage_modules"] = can_manage_facility_modules(user)
 	except Exception:
 		bootinfo["healthbuk_can_manage_modules"] = False
+	is_facility_user = bool(user and user != "Guest" and not is_platform_admin(user))
+	bootinfo["healthbuk_is_facility_user"] = is_facility_user
+	bootinfo["healthbuk_dashboard_route"] = None
 	if not user or user == "Guest":
 		return
 	if is_platform_admin(user):
@@ -2899,6 +2995,8 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			for key in list(mapping.keys()):
 				if mapping.get(key) not in sidebars:
 					mapping.pop(key, None)
+	if is_facility_user:
+		bootinfo["healthbuk_dashboard_route"] = _resolve_dashboard_route(bootinfo)
 
 
 def get_doctype_module_safe(doctype: str) -> str | None:

@@ -20,3 +20,9 @@
 		animation: none;
 	}
 }
+
+/* Facility users cannot open the platform apps screen from the dock logo. */
+.dock-logo .shell-header.cashbuk-logo-noop {
+	pointer-events: none;
+	cursor: default;
+}
