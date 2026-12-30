@@ -864,6 +864,128 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				shared.save()
 
+	def test_facility_user_limit_fields_default_minimum_and_protection(self):
+		arena_admin = self._make_user(
+			"_hb_limit_fields_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		superadmin = self._make_user(
+			"_hb_limit_fields_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		defaults = frappe.db.get_value(
+			"Company", ARENA, ["enable_user_limit", "max_users"], as_dict=True
+		)
+		self.assertEqual(int(defaults.get("enable_user_limit") or 0), 0)
+		self.assertEqual(int(defaults.get("max_users") or 0), 0)
+
+		with self.set_user(superadmin):
+			company = frappe.get_doc("Company", ARENA)
+			company.enable_user_limit = 1
+			company.max_users = 0
+			company.save()
+			company.reload()
+			self.assertEqual(company.enable_user_limit, 1)
+			self.assertEqual(company.max_users, 1)
+
+			company.enable_user_limit = 0
+			company.max_users = 5
+			company.save()
+			company.reload()
+			self.assertEqual(company.enable_user_limit, 0)
+			self.assertEqual(company.max_users, 0)
+
+			company.enable_user_limit = 1
+			company.max_users = 2
+			company.save()
+
+		with self.set_user(arena_admin):
+			company = frappe.get_doc("Company", ARENA)
+			company.enable_user_limit = 0
+			company.max_users = 0
+			with self.assertRaises(frappe.PermissionError):
+				company.save()
+
+	def test_facility_admin_cannot_exceed_facility_user_limit(self):
+		arena_admin = self._make_user(
+			"_hb_limit_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		integration_user = self._make_user(
+			"_hb_limit_integration@example.com",
+			[FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		superadmin = self._make_user(
+			"_hb_limit_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		frappe.db.set_value(
+			"Company",
+			ARENA,
+			{
+				"facility_admin_email": arena_admin,
+				"integration_user": integration_user,
+				"enable_user_limit": 1,
+				"max_users": 1,
+			},
+		)
+
+		with self.set_user(arena_admin):
+			first = frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": "_hb_limit_staff_one@example.com",
+					"first_name": "Limit Staff One",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Accounts User"}],
+				}
+			).insert()
+
+			with self.assertRaises(frappe.ValidationError):
+				frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": "_hb_limit_staff_two@example.com",
+						"first_name": "Limit Staff Two",
+						"send_welcome_email": 0,
+						"roles": [{"role": "Accounts User"}],
+					}
+				).insert()
+
+			first_doc = frappe.get_doc("User", first.name)
+			first_doc.enabled = 0
+			first_doc.save()
+			second = frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": "_hb_limit_staff_two@example.com",
+					"first_name": "Limit Staff Two",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Accounts User"}],
+				}
+			).insert()
+
+			first_doc = frappe.get_doc("User", first.name)
+			first_doc.enabled = 1
+			with self.assertRaises(frappe.ValidationError):
+				first_doc.save()
+
+		# The platform superadmin is not bound by the facility admin's user limit.
+		with self.set_user(superadmin):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": "_hb_limit_super_created@example.com",
+					"first_name": "Limit Super Created",
+					"send_welcome_email": 0,
+					"roles": [{"role": FACILITY_USER_ROLE}],
+				}
+			).insert()
+		self.assertTrue(frappe.db.exists("User", second.name))
+
 	def test_facility_admin_user_management_scope_and_role_ceiling(self):
 		arena_admin = self._make_user(
 			"_hb_user_admin@example.com",

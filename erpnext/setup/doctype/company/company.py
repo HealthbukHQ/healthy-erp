@@ -115,6 +115,7 @@ class Company(NestedSet):
 		enable_perpetual_inventory: DF.Check
 		enable_provisional_accounting_for_non_stock_items: DF.Check
 		enable_stock_delivered_but_not_billed: DF.Check
+		enable_user_limit: DF.Check
 		exception_budget_approver_role: DF.Link | None
 		exchange_gain_account: DF.Link | None
 		exchange_gain_loss_account: DF.Link | None
@@ -125,6 +126,7 @@ class Company(NestedSet):
 		fax: DF.Data | None
 		is_group: DF.Check
 		lft: DF.Int
+		max_users: DF.Int
 		monthly_sales_target: DF.Currency
 		old_parent: DF.Data | None
 		parent_company: DF.Link | None

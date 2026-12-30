@@ -27,6 +27,7 @@ from urllib.parse import unquote
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from erpnext.healthbuk_doctype_registry import (
 	FACILITY_CHILD_SCOPED_SETUP_DOCTYPES,
@@ -1344,6 +1345,105 @@ def validate_facility_admin_fields(doc, method=None):
 		doc.flags.healthbuk_facility_admin_password = password
 
 
+def validate_facility_user_limit_fields(doc):
+	if doc.doctype != "Company":
+		return
+	enabled = bool(cint(doc.get("enable_user_limit")))
+	doc.set("enable_user_limit", 1 if enabled else 0)
+	if not enabled:
+		doc.set("max_users", 0)
+		return
+	doc.set("max_users", max(1, cint(doc.get("max_users"))))
+
+
+def _facility_default_account_users(company: str) -> set[str]:
+	info = frappe.db.get_value(
+		"Company", company, ["facility_admin_email", "integration_user"], as_dict=True
+	)
+	if not info:
+		return set()
+	excluded = set()
+	admin_email = (info.get("facility_admin_email") or "").strip().lower()
+	if admin_email:
+		admin_user = frappe.db.get_value("User", {"email": admin_email}, "name")
+		if admin_user:
+			excluded.add(admin_user)
+	if info.get("integration_user"):
+		excluded.add(info.get("integration_user"))
+	return excluded
+
+
+def _count_facility_users(company: str, exclude_user: str | None = None) -> int:
+	rows = frappe.get_all(
+		"User Permission",
+		filters={"allow": "Company", "for_value": company},
+		fields=["user", "applicable_for"],
+		ignore_permissions=True,
+	)
+	users = {
+		row.user
+		for row in rows
+		if row.user
+		and (not row.applicable_for or row.applicable_for in ("Company", "User Permission"))
+	}
+	users -= _facility_default_account_users(company)
+	users.discard("Administrator")
+	users.discard("Guest")
+	if exclude_user:
+		users.discard(exclude_user)
+	if not users:
+		return 0
+	user_rows = frappe.get_all(
+		"User",
+		filters={"name": ("in", sorted(users)), "enabled": 1},
+		fields=["name", "user_type"],
+		ignore_permissions=True,
+	)
+	users = {row.name for row in user_rows if row.user_type != "Website User"}
+	if not users:
+		return 0
+	platform_roles = frappe.get_all(
+		"Has Role",
+		filters={
+			"parent": ("in", sorted(users)),
+			"parenttype": "User",
+			"role": ("in", [SUPERADMIN_ROLE, "System Manager"]),
+		},
+		pluck="parent",
+		ignore_permissions=True,
+	)
+	return len(users - set(platform_roles))
+
+
+def _enforce_facility_user_limit(doc, companies: set[str]):
+	enabled = doc.get("enabled")
+	if enabled is None:
+		enabled = 1
+	if not cint(enabled):
+		return
+	if not doc.is_new():
+		previous = doc.get_doc_before_save()
+		if previous and previous.get("enabled"):
+			return
+	exclude_user = None if doc.is_new() else doc.name
+	for company in sorted(companies):
+		info = frappe.db.get_value(
+			"Company", company, ["enable_user_limit", "max_users"], as_dict=True
+		)
+		if not info or not cint(info.get("enable_user_limit")):
+			continue
+		max_users = max(1, cint(info.get("max_users")))
+		current = _count_facility_users(company, exclude_user=exclude_user)
+		if current >= max_users:
+			frappe.throw(
+				_(
+					"User limit reached for {0}. This facility can add at most {1} user(s) "
+					"in addition to its setup accounts."
+				).format(frappe.bold(company), max_users),
+				frappe.ValidationError,
+			)
+
+
 def copy_platform_designations(company: str):
 	"""Seed a facility with copies of the platform's default Designations."""
 	if not company or frappe.db.exists("Designation", {"company": company}):
@@ -1699,6 +1799,7 @@ def validate_document_policy(doc, method=None):
 		return
 	if doc.doctype == "Company":
 		validate_facility_admin_fields(doc)
+		validate_facility_user_limit_fields(doc)
 	user = frappe.session.user
 	if is_platform_admin(user):
 		return
@@ -1828,6 +1929,8 @@ def validate_document_policy(doc, method=None):
 					"abbr",
 					"parent_company",
 					"is_group",
+					"enable_user_limit",
+					"max_users",
 					"facility_admin_name",
 					"facility_admin_email",
 					"facility_admin_password",
@@ -2036,6 +2139,8 @@ def validate_user_policy(doc, method=None):
 		)
 	if not roles.intersection(FACILITY_ROLES):
 		doc.append("roles", {"role": FACILITY_USER_ROLE})
+	target_companies = allowed if doc.is_new() else (_get_user_company_permissions(doc.name) or allowed)
+	_enforce_facility_user_limit(doc, target_companies)
 	if doc.is_new():
 		doc.flags.healthbuk_assign_companies = sorted(allowed)
 
