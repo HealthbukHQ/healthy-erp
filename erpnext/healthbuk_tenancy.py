@@ -2883,19 +2883,12 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			elif module in SELECTABLE_MODULE_SET and module not in enabled_modules:
 				module_app.pop(module, None)
 
-	# Keep landing shells pointing at an existing shell. Facility Users land in
-	# their first enabled business module instead of Setup/Home.
+	# Keep landing shells pointing at an existing shell. Non-superadmins land on Home.
 	home_shell = bootinfo.get("home_shell")
 	if isinstance(sidebars, dict):
-		if not is_facility_admin(user):
-			business_shells = [
-				name
-				for name, shell_entry in sidebars.items()
-				if isinstance(shell_entry, dict)
-				and shell_entry.get("module") in SELECTABLE_MODULE_SET
-			]
-			if business_shells and home_shell not in business_shells:
-				bootinfo["home_shell"] = business_shells[0]
+		if not is_platform_admin(user) and "Home" in sidebars:
+			bootinfo["home_shell"] = "Home"
+			home_shell = "Home"
 		if home_shell and home_shell not in sidebars:
 			bootinfo["home_shell"] = next(iter(sidebars), "Home")
 	canonical = bootinfo.get("canonical_shell")
