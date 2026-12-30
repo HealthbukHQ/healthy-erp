@@ -1,0 +1,56 @@
+{% from "templates/includes/login/healthbuk_auth.html" import brand_panel %}
+{% extends "templates/web.html" %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block title %}{{ _("Switch Account") }}{% endblock %}
+
+{% block head_include %}
+{{ include_style('login.bundle.css') }}
+<link rel="stylesheet" href="/assets/erpnext/css/healthbuk-auth.css?v={{ build_version }}">
+{% endblock %}
+
+{% block page_content %}
+<div class="hb-auth">
+	{{ brand_panel() }}
+
+	<div class="hb-auth-main">
+		<a class="hb-auth-mobile-brand" href="/">
+			<img src="/assets/erpnext/images/healthbuk-logo.png" alt="" width="36" height="36">
+			<span>{{ _("HealthBuk ERP") }}</span>
+		</a>
+
+		<div class="hb-auth-panels">
+			<section class="for-switch-account">
+				<div class="login-content page-card flex flex-col gap-5">
+					<div class="page-card-head flex flex-col items-start gap-4 text-left">
+						<div class="page-card-head-text flex flex-col gap-1.5 w-full">
+							<span class="hb-auth-card-eyebrow">{{ _("Accounts") }}</span>
+							<h1 class="hb-auth-title text-3xl-bold text-ink-gray-9 w-full mt-0 mb-0">{{ _("Switch Account") }}</h1>
+							<p class="page-card-subtitle hb-auth-subtitle text-p-base text-ink-gray-6 mb-0">{{ _("Choose an account or add another one.") }}</p>
+						</div>
+					</div>
+					<div class="signed-in-accounts-list"></div>
+					<div class="page-card-actions flex flex-col gap-3">
+						<button class="es-button w-full btn-add-account" data-variant="solid">{{ _("Add account") }}</button>
+						<button class="es-button w-full btn-sign-out-all">{{ _("Sign out of all accounts") }}</button>
+					</div>
+				</div>
+			</section>
+		</div>
+
+		<p class="hb-auth-footnote">{{ _("Protected access — contact your facility administrator if you need help signing in.") }}</p>
+	</div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script>
+frappe.ready(function () {
+	frappe.multi_account.show_list($(".signed-in-accounts-list"));
+	$(".btn-add-account").on("click", () => frappe.multi_account.add());
+	$(".btn-sign-out-all").on("click", () => frappe.multi_account.sign_out_all());
+});
+</script>
+{% endblock %}

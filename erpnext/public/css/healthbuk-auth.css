@@ -1,0 +1,687 @@
+/*
+ * HealthBuk ERP — guest & authentication screens
+ * Login, forgot password, sign up, email-link sign in, two-factor verification,
+ * set/update password, switch account and complete sign-up.
+ */
+
+body.hb-auth-page {
+	background: #f6f4fa;
+	color: #21172f;
+}
+
+body.hb-auth-page .page-content-wrapper {
+	min-height: 100vh;
+	padding-top: 0;
+}
+
+body.hb-auth-page main.container {
+	width: 100%;
+	max-width: none;
+	margin: 0;
+	padding: 0;
+}
+
+body.hb-auth-page .page-breadcrumbs,
+body.hb-auth-page .page-header-wrapper,
+body.hb-auth-page .page-footer {
+	display: none;
+}
+
+body.hb-auth-page .web-footer {
+	display: none;
+}
+
+/* Layout ------------------------------------------------------------------ */
+
+.hb-auth {
+	display: grid;
+	grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+	min-height: 100vh;
+	width: 100%;
+}
+
+/* Brand panel ------------------------------------------------------------- */
+
+.hb-auth-brand {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 48px;
+	min-height: 100vh;
+	padding: 44px 56px 40px;
+	overflow: hidden;
+	color: #fff;
+	background:
+		radial-gradient(circle at 86% 12%, rgba(190, 160, 255, 0.5), transparent 34%),
+		radial-gradient(circle at 8% 92%, rgba(64, 205, 186, 0.3), transparent 32%),
+		linear-gradient(155deg, #351257 0%, #55267d 48%, #7e57c2 100%);
+}
+
+.hb-auth-brand::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background-image: radial-gradient(rgba(255, 255, 255, 0.18) 1px, transparent 1.4px);
+	background-size: 26px 26px;
+	-webkit-mask-image: linear-gradient(145deg, rgba(0, 0, 0, 0.75), transparent 62%);
+	mask-image: linear-gradient(145deg, rgba(0, 0, 0, 0.75), transparent 62%);
+	opacity: 0.5;
+	pointer-events: none;
+}
+
+.hb-auth-brand::after {
+	content: "";
+	position: absolute;
+	right: -170px;
+	bottom: -190px;
+	width: 440px;
+	height: 440px;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	border-radius: 50%;
+	box-shadow:
+		0 0 0 48px rgba(255, 255, 255, 0.035),
+		0 0 0 96px rgba(255, 255, 255, 0.025);
+	pointer-events: none;
+}
+
+.hb-auth-brand > * {
+	position: relative;
+	z-index: 1;
+}
+
+.hb-auth-logo {
+	display: inline-flex;
+	align-items: center;
+	gap: 12px;
+	width: fit-content;
+	color: #fff;
+	text-decoration: none;
+}
+
+.hb-auth-logo:hover {
+	color: #fff;
+	text-decoration: none;
+}
+
+.hb-auth-logo img {
+	width: 46px;
+	height: 46px;
+	padding: 4px;
+	border-radius: 13px;
+	background: #fff;
+	box-shadow: 0 10px 26px rgba(22, 6, 40, 0.28);
+	object-fit: contain;
+}
+
+.hb-auth-logo-text {
+	display: flex;
+	align-items: baseline;
+	gap: 7px;
+	line-height: 1;
+}
+
+.hb-auth-logo-text strong {
+	font-size: 1.16rem;
+	font-weight: 700;
+	letter-spacing: -0.025em;
+}
+
+.hb-auth-logo-text small {
+	padding: 3px 6px;
+	border: 1px solid rgba(255, 255, 255, 0.28);
+	border-radius: 6px;
+	background: rgba(255, 255, 255, 0.12);
+	font-size: 0.62rem;
+	font-weight: 700;
+	letter-spacing: 0.12em;
+	line-height: 1;
+	text-transform: uppercase;
+}
+
+.hb-auth-brand-copy {
+	max-width: 480px;
+}
+
+.hb-auth-brand-eyebrow {
+	display: inline-block;
+	margin-bottom: 18px;
+	padding: 6px 11px;
+	border: 1px solid rgba(255, 255, 255, 0.18);
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.09);
+	color: #e9dcff;
+	font-size: 0.72rem;
+	font-weight: 600;
+	letter-spacing: 0.13em;
+	text-transform: uppercase;
+}
+
+.hb-auth-brand-title {
+	margin: 0 0 18px;
+	color: #fff;
+	font-size: clamp(2rem, 3.2vw, 3.15rem);
+	font-weight: 700;
+	letter-spacing: -0.035em;
+	line-height: 1.08;
+	text-wrap: balance;
+}
+
+.hb-auth-brand-text {
+	max-width: 430px;
+	margin: 0;
+	color: rgba(255, 255, 255, 0.78);
+	font-size: 1rem;
+	line-height: 1.68;
+}
+
+.hb-auth-pillars {
+	display: grid;
+	gap: 12px;
+	margin: 30px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.hb-auth-pillars li {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: rgba(255, 255, 255, 0.9);
+	font-size: 0.9rem;
+	font-weight: 500;
+	line-height: 1.4;
+}
+
+.hb-auth-pillar-icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 9px;
+	background: rgba(255, 255, 255, 0.11);
+	color: #dcd0f7;
+}
+
+.hb-auth-pillar-icon svg {
+	width: 14px;
+	height: 14px;
+}
+
+.hb-auth-brand-foot {
+	margin: 0;
+	color: rgba(255, 255, 255, 0.58);
+	font-size: 0.78rem;
+	line-height: 1.5;
+}
+
+/* Form side --------------------------------------------------------------- */
+
+.hb-auth-main {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	min-width: 0;
+	min-height: 100vh;
+	padding: 40px 36px 22px;
+	background:
+		radial-gradient(circle at 12% 8%, rgba(126, 87, 194, 0.1), transparent 34%),
+		radial-gradient(circle at 92% 88%, rgba(43, 184, 166, 0.08), transparent 34%),
+		#f7f5fb;
+}
+
+.hb-auth-mobile-brand {
+	display: none;
+	align-items: center;
+	gap: 10px;
+	width: fit-content;
+	margin-bottom: 22px;
+	color: #3f1d66;
+	font-size: 1.02rem;
+	font-weight: 700;
+	letter-spacing: -0.02em;
+	text-decoration: none;
+}
+
+.hb-auth-mobile-brand:hover {
+	color: #3f1d66;
+	text-decoration: none;
+}
+
+.hb-auth-mobile-brand img {
+	width: 36px;
+	height: 36px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #fff;
+	box-shadow: 0 6px 16px rgba(45, 20, 78, 0.12);
+	object-fit: contain;
+}
+
+.hb-auth-panels {
+	width: 100%;
+	max-width: 440px;
+	margin-block: auto;
+}
+
+.hb-auth-footnote {
+	max-width: 440px;
+	margin: 24px 0 0;
+	color: #8b819d;
+	font-size: 0.76rem;
+	line-height: 1.55;
+	text-align: center;
+}
+
+/* Card -------------------------------------------------------------------- */
+
+.hb-auth .login-content.page-card {
+	width: 100%;
+	max-width: 440px;
+	margin: 0 auto;
+	padding: 36px;
+	border: 1px solid rgba(63, 29, 102, 0.08);
+	border-radius: 24px;
+	background: #fff;
+	box-shadow:
+		0 26px 70px rgba(45, 20, 78, 0.11),
+		0 2px 8px rgba(45, 20, 78, 0.04);
+}
+
+.hb-auth .page-card-head {
+	gap: 0;
+	text-align: start;
+}
+
+.hb-auth .login-content.page-card .app-logo {
+	display: none;
+}
+
+.hb-auth-card-eyebrow {
+	display: inline-block;
+	margin-bottom: 8px;
+	color: #7e57c2;
+	font-size: 0.72rem;
+	font-weight: 700;
+	letter-spacing: 0.13em;
+	line-height: 1.3;
+	text-transform: uppercase;
+}
+
+.hb-auth .hb-auth-title,
+.hb-auth .page-card-head .otp-title {
+	margin: 0;
+	color: #21172f;
+	font-size: clamp(1.75rem, 2.6vw, 2.05rem);
+	font-weight: 700;
+	letter-spacing: -0.03em;
+	line-height: 1.15;
+	text-wrap: balance;
+}
+
+.hb-auth .hb-auth-subtitle,
+.hb-auth .page-card-head .otp-subtitle {
+	margin-top: 8px;
+	color: #6e6480;
+	font-size: 0.94rem;
+	line-height: 1.55;
+	text-wrap: pretty;
+}
+
+/* Form controls ----------------------------------------------------------- */
+
+.hb-auth .form-group label {
+	color: #372b4d;
+	font-size: 0.86rem;
+	font-weight: 600;
+	line-height: 1.4;
+}
+
+.hb-auth .login-content .page-card-body input[type="text"],
+.hb-auth .login-content .page-card-body input[type="email"],
+.hb-auth .login-content .page-card-body input[type="password"],
+.hb-auth .login-content .page-card-body input[type="tel"] {
+	width: 100%;
+	height: 48px;
+	padding: 11px 14px;
+	border: 1px solid #ddd6eb;
+	border-radius: 12px;
+	background: #faf8fe;
+	color: #231935;
+	font-size: 0.95rem;
+	line-height: 1.4;
+	box-shadow: inset 0 1px 2px rgba(30, 15, 55, 0.02);
+	transition:
+		border-color 0.16s ease,
+		box-shadow 0.16s ease,
+		background-color 0.16s ease;
+}
+
+.hb-auth .login-content .page-card-body input::placeholder {
+	color: #a69db6;
+	opacity: 1;
+}
+
+.hb-auth .login-content .page-card-body input:hover {
+	border-color: #c9bde0;
+	background: #fff;
+}
+
+.hb-auth .login-content .page-card-body input:focus {
+	border-color: #7e57c2;
+	outline: none;
+	background: #fff;
+	box-shadow: 0 0 0 4px rgba(126, 87, 194, 0.15);
+}
+
+.hb-auth .login-content .page-card-body .password-field input {
+	padding-right: 44px;
+}
+
+.hb-auth .login-content .page-card-body .password-field .toggle-password {
+	right: 14px;
+	width: 18px;
+	height: 18px;
+	color: #7e7393;
+	stroke: #7e7393;
+}
+
+.hb-auth .login-content .page-card-body .form-group.invalid input,
+.hb-auth .login-content .page-card-body.invalid input {
+	border-color: #dc5656;
+	box-shadow: 0 0 0 4px rgba(220, 86, 86, 0.12);
+}
+
+.hb-auth .login-content .page-card-body .field-error {
+	margin-top: 2px;
+	color: #c53d3d;
+	font-size: 0.8rem;
+	line-height: 1.4;
+}
+
+.hb-auth .hb-auth-forgot-link {
+	text-align: end;
+}
+
+.hb-auth .hb-auth-forgot-link a,
+.hb-auth .sign-up-message a,
+.hb-auth .for-forgot .sign-up-message a,
+.hb-auth .for-login-with-email-link .sign-up-message a {
+	color: #5b2c83;
+	font-size: 0.85rem;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.hb-auth .hb-auth-forgot-link a:hover,
+.hb-auth .sign-up-message a:hover {
+	color: #3f1d66;
+	text-decoration: underline;
+}
+
+.hb-auth .sign-up-message {
+	margin-top: 2px;
+	color: #6e6480;
+	font-size: 0.86rem;
+	line-height: 1.5;
+}
+
+.hb-auth .sign-up-message a {
+	margin-inline-start: 4px;
+}
+
+/* Buttons ----------------------------------------------------------------- */
+
+.hb-auth .es-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 48px;
+	padding: 0 18px;
+	border-radius: 12px;
+	font-size: 0.94rem;
+	font-weight: 600;
+	letter-spacing: 0;
+	line-height: 1.2;
+	text-decoration: none;
+	transition:
+		transform 0.16s ease,
+		box-shadow 0.16s ease,
+		background-color 0.16s ease,
+		border-color 0.16s ease;
+}
+
+.hb-auth .es-button[data-variant="solid"] {
+	border: 1px solid transparent;
+	background: linear-gradient(135deg, #5b2c83 0%, #7e57c2 100%);
+	color: #fff;
+	box-shadow: 0 12px 24px rgba(91, 44, 131, 0.22);
+}
+
+.hb-auth .es-button[data-variant="solid"]:hover,
+.hb-auth .es-button[data-variant="solid"]:focus-visible {
+	color: #fff;
+	text-decoration: none;
+	transform: translateY(-1px);
+	box-shadow: 0 16px 30px rgba(91, 44, 131, 0.28);
+	filter: brightness(1.04);
+}
+
+.hb-auth .es-button[data-variant="solid"]:disabled,
+.hb-auth .es-button[data-variant="solid"][disabled] {
+	opacity: 0.52;
+	cursor: not-allowed;
+	transform: none;
+	box-shadow: none;
+	filter: none;
+}
+
+.hb-auth .es-button.btn-login-option {
+	border: 1px solid #ded5ef;
+	background: #fff;
+	color: #3f1d66;
+	box-shadow: none;
+}
+
+.hb-auth .es-button.btn-login-option:hover {
+	border-color: #c7b6e6;
+	background: #f8f4fd;
+	color: #3f1d66;
+	text-decoration: none;
+	transform: none;
+	box-shadow: none;
+}
+
+.hb-auth .es-button.btn-sign-out-all {
+	border: 1px solid #e4dcf1;
+	background: #f5f1fb;
+	color: #3f1d66;
+	box-shadow: none;
+}
+
+.hb-auth .es-button.btn-sign-out-all:hover {
+	border-color: #d3c5ea;
+	background: #eee7f8;
+	color: #3f1d66;
+}
+
+.hb-auth .social-logins .es-button {
+	justify-content: center;
+}
+
+/* Alerts ------------------------------------------------------------------ */
+
+.hb-auth .hidden {
+	display: none !important;
+}
+
+.hb-auth .es-alert {
+	align-items: flex-start;
+	padding: 12px 14px;
+	border: 1px solid transparent;
+	border-radius: 12px;
+	font-size: 0.86rem;
+	line-height: 1.5;
+}
+
+.hb-auth .es-alert[data-theme="red"] {
+	border-color: #f6d0d0;
+	background: #fef3f3;
+	color: #9f2424;
+}
+
+.hb-auth .es-alert[data-theme="green"] {
+	border-color: #bfe9e1;
+	background: #f0fbf8;
+	color: #126b5d;
+}
+
+.hb-auth .es-alert .es-alert__title,
+.hb-auth .es-alert ul {
+	color: inherit;
+}
+
+/* Secondary text & password helpers -------------------------------------- */
+
+.hb-auth .password-hint,
+.hb-auth .password-mismatch-message,
+.hb-auth .password-strength-indicator {
+	font-size: 0.8rem;
+	line-height: 1.45;
+}
+
+.hb-auth .password-hint {
+	color: #8a7f9c;
+}
+
+.hb-auth .password-mismatch-message {
+	color: #c53d3d;
+}
+
+/* Two-factor / OTP -------------------------------------------------------- */
+
+.hb-auth .otp-steps {
+	gap: 20px;
+}
+
+.hb-auth .otp-steps > li::before {
+	background: #f0eafa;
+	color: #5b2c83;
+	font-weight: 700;
+}
+
+.hb-auth .otp-step-title {
+	color: #2b1d42;
+	font-weight: 600;
+}
+
+.hb-auth .otp-step-note {
+	color: #6e6480;
+	font-size: 0.86rem;
+	line-height: 1.55;
+}
+
+.hb-auth .otp-qr-code {
+	border-color: #e4dcf1;
+	border-radius: 16px;
+}
+
+.hb-auth .otp-setup-key {
+	border-radius: 10px;
+	background: #f5f1fb;
+	color: #3f1d66;
+}
+
+.hb-auth .otp-side-link,
+.hb-auth .otp-manual summary {
+	color: #5b2c83;
+}
+
+.hb-auth .otp-side-link:hover,
+.hb-auth .otp-manual summary:hover {
+	background: #f3eefb;
+}
+
+/* Multi-account ----------------------------------------------------------- */
+
+.hb-auth .signed-in-accounts > p {
+	color: #6e6480;
+	font-size: 0.84rem;
+	font-weight: 500;
+}
+
+/* Responsive -------------------------------------------------------------- */
+
+@media (max-width: 991.98px) {
+	.hb-auth {
+		display: block;
+	}
+
+	.hb-auth-brand {
+		display: none;
+	}
+
+	.hb-auth-main {
+		min-height: 100vh;
+		padding: 24px 18px 18px;
+	}
+
+	.hb-auth-mobile-brand {
+		display: inline-flex;
+	}
+
+	.hb-auth-panels {
+		margin-block: 0;
+		max-width: 460px;
+	}
+
+	.hb-auth .login-content.page-card {
+		padding: 28px 24px;
+		border-radius: 22px;
+	}
+
+	.hb-auth .login-content.page-card .app-logo {
+		display: block;
+		width: 40px;
+		height: 40px;
+		padding: 3px;
+		border-radius: 11px;
+		box-shadow: 0 6px 16px rgba(45, 20, 78, 0.1);
+		object-fit: contain;
+	}
+
+	.hb-auth .page-card-head {
+		gap: 14px;
+	}
+
+	.hb-auth-footnote {
+		margin-top: 20px;
+		font-size: 0.74rem;
+	}
+}
+
+@media (max-width: 480px) {
+	.hb-auth-main {
+		padding: 16px 12px 14px;
+	}
+
+	.hb-auth .login-content.page-card {
+		padding: 24px 18px;
+		border-radius: 20px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.hb-auth .es-button,
+	.hb-auth .login-content .page-card-body input {
+		transition: none;
+	}
+
+	.hb-auth .es-button[data-variant="solid"]:hover {
+		transform: none;
+	}
+}
