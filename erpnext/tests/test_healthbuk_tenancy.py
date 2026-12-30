@@ -235,10 +235,14 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		self.assertFalse(facility_supports_doctype("Sales Order", ARENA))
 		# Accounts still needs these shared masters when Selling/Buying/Stock are off.
 		for master in (
+			"Buying Settings",
 			"Customer",
 			"Item",
 			"Location",
 			"Price List",
+			"Projects Settings",
+			"Selling Settings",
+			"Stock Settings",
 			"Supplier",
 			"Warehouse",
 		):
@@ -274,6 +278,15 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			_guard_doctype_request("read", "Customer")
 			# Sales Invoice Item has an accounting-dimension Location link.
 			_guard_doctype_request("read", "Location")
+			# Purchase Invoice refresh reads Buying Settings even when the
+			# Buying module is disabled; shared settings stay read-only.
+			_guard_doctype_request("read", "Purchase Invoice")
+			_guard_doctype_request("read", "Buying Settings")
+			_guard_doctype_request("read", "Selling Settings")
+			_guard_doctype_request("read", "Stock Settings")
+			_guard_doctype_request("read", "Projects Settings")
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("write", "Buying Settings")
 
 		# Selling only: Sales Order allowed, Accounts-only Account blocked.
 		self._set_modules(ARENA, {"Selling"})
