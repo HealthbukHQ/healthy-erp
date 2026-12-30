@@ -51,6 +51,7 @@ app_include_js = [
 	"erpnext.bundle.js",
 	"/assets/erpnext/js/cashbuk_version.js",
 	"/assets/erpnext/js/cashbuk_desk.js",
+	"/assets/erpnext/js/user.js",
 ]
 app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/cashbuk-splash.css"]
 web_include_css = "erpnext-web.bundle.css"
