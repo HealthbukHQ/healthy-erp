@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""HealthBuk facility tenant isolation, roles and module enforcement.
+"""CashBuk facility tenant isolation, roles and module enforcement.
 
 A tenant is a Facility (``Company``).  Every operational record belongs to a
 facility through its own ``company`` field, a link path, a
@@ -11,7 +11,7 @@ The rules are enforced on the server:
 
 * non-platform users only see the facilities they have a ``Company`` User
   Permission for (fail closed when they have none);
-* the HealthBuk operator facility is hidden from every non-platform user;
+* the CashBuk operator facility is hidden from every non-platform user;
 * DocTypes missing from :mod:`erpnext.healthbuk_doctype_registry` are denied;
 * a facility's enabled modules gate DocTypes and the module workspaces;
 * shared platform setup records are read-only for facilities;
@@ -250,7 +250,7 @@ def get_allowed_companies(user: str | None = None) -> set[str] | None:
 	"""Companies the user may access.
 
 	Returns ``None`` for platform administrators (unrestricted).  For every
-	other user it returns a set, possibly empty (fail closed).  The HealthBuk
+	other user it returns a set, possibly empty (fail closed).  The CashBuk
 	operator facility is never returned for a non-platform user.
 	"""
 	if not user:
@@ -1571,7 +1571,7 @@ def assign_facility_admin(doc, method=None):
 		return
 	if not is_platform_admin(frappe.session.user):
 		frappe.throw(
-			_("Only the HealthBuk superadmin can assign a Facility Admin."),
+			_("Only the CashBuk superadmin can assign a Facility Admin."),
 			frappe.PermissionError,
 		)
 
@@ -1683,7 +1683,7 @@ def _validate_child_scoped_setup_doc(doc, allowed: set[str], user: str):
 		previous_companies = _doc_child_companies(previous) if previous else set()
 		if previous and not previous_companies:
 			frappe.throw(
-				_("Platform setup records are managed by the HealthBuk superadmin."),
+				_("Platform setup records are managed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		if previous and not previous_companies.issubset(allowed):
@@ -1714,7 +1714,7 @@ def validate_document_policy(doc, method=None):
 		if doc.flags.ignore_permissions:
 			return
 		frappe.throw(
-			_("This system record is managed by the HealthBuk superadmin."),
+			_("This system record is managed by the CashBuk superadmin."),
 			frappe.PermissionError,
 		)
 	allowed = get_allowed_companies(user) or set()
@@ -1726,7 +1726,7 @@ def validate_document_policy(doc, method=None):
 			frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
 		if not is_facility_admin(user):
 			frappe.throw(
-				_("Only the HealthBuk superadmin or Facility Admin can manage templates."),
+				_("Only the CashBuk superadmin or Facility Admin can manage templates."),
 				frappe.PermissionError,
 			)
 		if doc.is_new():
@@ -1746,12 +1746,12 @@ def validate_document_policy(doc, method=None):
 					)
 				if previous.get("company") not in allowed:
 					frappe.throw(
-						_("Platform templates are managed by the HealthBuk superadmin."),
+						_("Platform templates are managed by the CashBuk superadmin."),
 						frappe.PermissionError,
 					)
 			elif doc.get("company") not in allowed:
 				frappe.throw(
-					_("Platform templates are managed by the HealthBuk superadmin."),
+					_("Platform templates are managed by the CashBuk superadmin."),
 					frappe.PermissionError,
 				)
 		_validate_links(doc, allowed)
@@ -1804,7 +1804,7 @@ def validate_document_policy(doc, method=None):
 			return
 		if doc.doctype not in FACILITY_MANAGEABLE_SHARED_DOCTYPES:
 			frappe.throw(
-				_("Platform setup records are managed by the HealthBuk superadmin."),
+				_("Platform setup records are managed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		if not _supported_companies(doc.doctype, allowed):
@@ -1815,7 +1815,7 @@ def validate_document_policy(doc, method=None):
 		if doc.doctype == "Company":
 			if doc.is_new():
 				frappe.throw(
-					_("Only the HealthBuk superadmin can create a facility."), frappe.PermissionError
+					_("Only the CashBuk superadmin can create a facility."), frappe.PermissionError
 				)
 			if doc.name not in allowed:
 				frappe.throw(_("You do not have access to this facility."), frappe.PermissionError)
@@ -1834,7 +1834,7 @@ def validate_document_policy(doc, method=None):
 				for fieldname in protected:
 					if previous.get(fieldname) != doc.get(fieldname):
 						frappe.throw(
-							_("Only the HealthBuk superadmin can change {0} of a facility.").format(
+							_("Only the CashBuk superadmin can change {0} of a facility.").format(
 								_(fieldname.replace("_", " ").title())
 							),
 							frappe.PermissionError,
@@ -1882,7 +1882,7 @@ def validate_document_policy(doc, method=None):
 		_validate_facility_restricted_master(doc, allowed)
 		if not _can_write_restricted_master(doc, allowed):
 			frappe.throw(
-				_("This master is shared between facilities and can only be changed by the HealthBuk superadmin."),
+				_("This master is shared between facilities and can only be changed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		_validate_links(doc, allowed)
@@ -1940,19 +1940,19 @@ def _validate_facility_restricted_master(doc, allowed: set[str]):
 		# A shared (unrestricted) master is managed by the platform superadmin only.
 		if new_restricted or current_companies != prev_companies:
 			frappe.throw(
-				_("Only the HealthBuk superadmin can restrict or share a platform master."),
+				_("Only the CashBuk superadmin can restrict or share a platform master."),
 				frappe.PermissionError,
 			)
 		return
 	if prev_restricted:
 		if not new_restricted:
 			frappe.throw(
-				_("Only the HealthBuk superadmin can share a master with other facilities."),
+				_("Only the CashBuk superadmin can share a master with other facilities."),
 				frappe.PermissionError,
 			)
 		if current_companies != prev_companies:
 			frappe.throw(
-				_("Only the HealthBuk superadmin can change which facilities share a master."),
+				_("Only the CashBuk superadmin can change which facilities share a master."),
 				frappe.PermissionError,
 			)
 	return
@@ -2129,7 +2129,7 @@ def after_setup_wizard(args=None):
 			frappe.flags.healthbuk_skip_policy = previous_skip
 			frappe.flags.healthbuk_skip_module_auth = previous_module_skip
 	except Exception:
-		frappe.log_error(title="HealthBuk setup wizard post-processing failed")
+		frappe.log_error(title="CashBuk setup wizard post-processing failed")
 
 	if not is_cloud():
 		return
@@ -2159,13 +2159,13 @@ def after_setup_wizard(args=None):
 			add_role(user, SUPERADMIN_ROLE)
 			add_role(user, "System Manager")
 	except Exception:
-		frappe.log_error(title="HealthBuk could not assign the superadmin role after setup")
+		frappe.log_error(title="CashBuk could not assign the superadmin role after setup")
 	clear_module_cache()
 	frappe.clear_cache()
 
 
 def on_session_creation():
-	"""Ensure the first cloud operator account becomes the HealthBuk superadmin."""
+	"""Ensure the first cloud operator account becomes the CashBuk superadmin."""
 	user = frappe.session.user
 	if not user or user in ("Guest", "Administrator"):
 		return
@@ -2192,7 +2192,7 @@ def on_session_creation():
 		if not has_superadmin:
 			_add_role_if_missing(user, SUPERADMIN_ROLE)
 	except Exception:
-		frappe.log_error(title="HealthBuk could not assign superadmin role")
+		frappe.log_error(title="CashBuk could not assign superadmin role")
 
 
 def _add_role_if_missing(user: str, role: str):
@@ -2259,7 +2259,7 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 		frappe.throw(_("Child tables are not accessible directly."), frappe.PermissionError)
 	if category == "platform":
 		frappe.throw(
-			_("This system record is managed by the HealthBuk superadmin."),
+			_("This system record is managed by the CashBuk superadmin."),
 			frappe.PermissionError,
 		)
 	if doctype == "Page" and name and not _page_allowed_for_user(name, user):
@@ -2276,7 +2276,7 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 				frappe.throw(_("You do not have access to this facility."), frappe.PermissionError)
 			if ptype in ("create", "delete"):
 				frappe.throw(
-					_("Only the HealthBuk superadmin can create or delete a facility."),
+					_("Only the CashBuk superadmin can create or delete a facility."),
 					frappe.PermissionError,
 				)
 			return
@@ -2300,7 +2300,7 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 		# Reads of shared setup are fine; write endpoints are refused here.
 		if ptype in WRITE_PTYPES and doctype not in FACILITY_MANAGEABLE_SHARED_DOCTYPES:
 			frappe.throw(
-				_("Platform setup records are managed by the HealthBuk superadmin."),
+				_("Platform setup records are managed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		return

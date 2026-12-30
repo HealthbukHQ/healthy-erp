@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""HealthBuk ERP master data and per-facility setup for HealthManager sync.
+"""CashBuk master data and per-facility setup for HealthManager sync.
 
 The class of setup here is shared platform data (integration fields, revenue
 item groups/items, product defaults and Modes of Payment) plus the small set of

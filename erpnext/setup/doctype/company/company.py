@@ -43,7 +43,7 @@ from erpnext.stock.utils import check_pending_reposting
 
 
 class Company(NestedSet):
-	# NOTE: This DocType is named Company internally. The HealthBuk UI presents
+	# NOTE: This DocType is named Company internally. The CashBuk UI presents
 	# it as "Facility". Do not rename the DocType without a full accounting
 	# migration - every ledger, tax and report row references "Company".
 	# begin: auto-generated types

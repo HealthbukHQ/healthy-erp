@@ -1,4 +1,4 @@
-{% from "templates/includes/login/healthbuk_auth.html" import brand_panel %}
+{% from "templates/includes/login/cashbuk_auth.html" import brand_panel %}
 {% extends "templates/web.html" %}
 
 {% block navbar %}{% endblock %}
@@ -8,7 +8,7 @@
 
 {% block head_include %}
 {{ include_style('login.bundle.css') }}
-<link rel="stylesheet" href="/assets/erpnext/css/healthbuk-auth.css?v={{ build_version }}">
+<link rel="stylesheet" href="/assets/erpnext/css/cashbuk-auth.css?v={{ build_version }}">
 {% endblock %}
 
 {% block page_content %}
@@ -17,8 +17,8 @@
 
 	<div class="hb-auth-main">
 		<a class="hb-auth-mobile-brand" href="/">
-			<img src="/assets/erpnext/images/healthbuk-logo.png" alt="" width="36" height="36">
-			<span>{{ _("HealthBuk ERP") }}</span>
+			<img src="/assets/erpnext/images/cashbuk-logo.png" alt="" width="36" height="36">
+			<span>{{ _("CashBuk") }}</span>
 		</a>
 
 		<div class="hb-auth-panels">

@@ -16,7 +16,7 @@ frappe.setup.on("before_load", function () {
 	}
 
 	let slides = erpnext.setup.slides_settings;
-	// HealthBuk: the persona questions are telemetry only, skip them.
+	// CashBuk: the persona questions are telemetry only, skip them.
 	slides = slides.filter((slide) => slide.name !== "persona");
 	slides.map(frappe.setup.add_slide);
 });
@@ -159,16 +159,16 @@ erpnext.setup.slides_settings = [
 		},
 
 		apply_deployment_defaults: function (slide) {
-			// On the shared HealthBuk platform the superadmin's first facility
-			// is HealthBuk itself.  A self-hosted installation enters its own
+			// On the shared CashBuk platform the superadmin's first facility
+			// is CashBuk itself.  A self-hosted installation enters its own
 			// hospital details instead.
 			if (frappe.boot.healthbuk_deployment_mode !== "cloud") {
 				return;
 			}
 			const facility_name = slide.get_field("company_name");
 			const facility_abbr = slide.get_field("company_abbr");
-			facility_name.set_value("HealthBuk");
-			facility_abbr.set_value("HB");
+			facility_name.set_value("CashBuk");
+			facility_abbr.set_value("CB");
 			facility_name.$input?.prop("readonly", true);
 			facility_abbr.$input?.prop("readonly", true);
 		},

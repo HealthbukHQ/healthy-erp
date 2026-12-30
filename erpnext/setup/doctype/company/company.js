@@ -591,7 +591,7 @@ erpnext.company.setup_healthbuk_integration_actions = function (frm) {
 			<p class="healthbuk-integration-note text-muted small" style="margin-top: 6px;">
 				${frappe.utils.escape_html(
 					__(
-						"Use these details to connect HealthBuk apps to this facility. Only the HealthBuk superadmin can change them."
+						"Use these details to connect CashBuk apps to this facility. Only the CashBuk superadmin can change them."
 					)
 				)}
 			</p>

@@ -100,7 +100,7 @@ def _extract_payload(data=None, kwargs: Mapping | None = None) -> dict:
 def _validate_doctype(doctype: str):
 	if doctype not in ALLOWED_DOCTYPES:
 		frappe.throw(
-			_("Unsupported document type for HealthBuk ERP sync: {0}").format(doctype),
+			_("Unsupported document type for CashBuk sync: {0}").format(doctype),
 			frappe.ValidationError,
 		)
 

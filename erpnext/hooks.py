@@ -1,22 +1,22 @@
 app_name = "erpnext"
-app_title = "HealthBuk ERP"
+app_title = "CashBuk"
 app_publisher = "Frappe Technologies Pvt. Ltd."
-app_description = """HealthBuk ERP - healthcare management for hospitals and clinics"""
+app_description = """CashBuk - healthcare management for hospitals and clinics"""
 app_icon = "fa fa-heart-pulse"
 app_color = "#5b2c83"
 app_email = "hello@frappe.io"
 app_license = "GNU General Public License (v3)"
 source_link = "https://github.com/frappe/erpnext"
-app_logo_url = "/assets/erpnext/images/healthbuk-logo.png"
+app_logo_url = "/assets/erpnext/images/cashbuk-logo.png"
 app_home = "/desk/home"
 
 add_to_apps_screen = [
 	{
 		"name": app_name,
-		"logo": "/assets/erpnext/images/healthbuk-logo.png",
+		"logo": "/assets/erpnext/images/cashbuk-logo.png",
 		"title": app_title,
 		"route": app_home,
-		"setup_wizard_text": "Let's set up HealthBuk ERP for your facility.",
+		"setup_wizard_text": "Let's set up CashBuk for your facility.",
 		"has_permission": "erpnext.check_app_permission",
 		"sequence_id": 1,
 	}
@@ -47,8 +47,8 @@ code_only_modules = {
 
 develop_version = "17.x.x-develop"
 
-app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/healthbuk_version.js"]
-app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/healthbuk-splash.css"]
+app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/cashbuk_version.js"]
+app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/cashbuk-splash.css"]
 web_include_css = "erpnext-web.bundle.css"
 email_css = "email_erpnext.bundle.css"
 
@@ -175,8 +175,8 @@ calendars = ["Task", "Work Order", "Sales Order", "Holiday List", "ToDo"]
 website_generators = ["BOM", "Sales Partner"]
 
 website_context = {
-	"favicon": "/assets/erpnext/images/healthbuk-logo.png",
-	"splash_image": "/assets/erpnext/images/healthbuk-logo.png",
+	"favicon": "/assets/erpnext/images/cashbuk-logo.png",
+	"splash_image": "/assets/erpnext/images/cashbuk-logo.png",
 }
 
 # nosemgrep
@@ -498,13 +498,13 @@ scheduler_events = {
 	],
 }
 
-email_brand_image = "assets/erpnext/images/healthbuk-logo.png"
+email_brand_image = "assets/erpnext/images/cashbuk-logo.png"
 
 default_mail_footer = """
 	<span>
 		Sent via
 		<a class="text-muted" href="https://frappe.io/erpnext?source=via_email_footer" target="_blank">
-			HealthBuk ERP
+			CashBuk
 		</a>
 	</span>
 """

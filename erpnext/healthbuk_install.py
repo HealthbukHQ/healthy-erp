@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""Backfill HealthBuk roles, permissions, platform facility modules and cleanup."""
+"""Backfill CashBuk roles, permissions, platform facility modules and cleanup."""
 
 import frappe
 
@@ -501,7 +501,7 @@ def after_migrate():
 
 		sync_all_facility_module_roles()
 	except Exception:
-		frappe.log_error(title="HealthBuk could not sync facility module roles")
+		frappe.log_error(title="CashBuk could not sync facility module roles")
 	clear_module_cache()
 	try:
 		frappe.cache.delete_key("bootinfo")

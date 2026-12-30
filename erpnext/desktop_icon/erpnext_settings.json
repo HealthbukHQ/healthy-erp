@@ -7,7 +7,7 @@
  "icon": "settings",
  "icon_type": "Link",
  "idx": 10,
- "label": "HealthBuk ERP Settings",
+ "label": "CashBuk Settings",
  "link_to": "ERPNext Settings",
  "link_type": "Workspace Sidebar",
  "logo_url": "",

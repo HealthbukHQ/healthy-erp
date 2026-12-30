@@ -22,11 +22,11 @@ from erpnext.setup.doctype.incoterm.incoterm import create_incoterms
 
 from .default_success_action import get_default_success_action
 
-HEALTHBUK_APP_NAME = "HealthBuk ERP"
-HEALTHBUK_LOGO = "/assets/erpnext/images/healthbuk-logo.png"
+HEALTHBUK_APP_NAME = "CashBuk"
+HEALTHBUK_LOGO = "/assets/erpnext/images/cashbuk-logo.png"
 
 default_mail_footer = """<div style="padding: 7px; text-align: right; color: #888"><small>Sent via
-	<a style="color: #888" href="http://frappe.io/erpnext">HealthBuk ERP</a></div>"""
+	<a style="color: #888" href="http://frappe.io/erpnext">CashBuk</a></div>"""
 
 
 def after_install():
@@ -383,7 +383,7 @@ def add_app_name():
 			doc.flags.ignore_permissions = True
 			doc.save()
 		except Exception:
-			frappe.log_error(title=f"HealthBuk branding could not update {doctype}")
+			frappe.log_error(title=f"CashBuk branding could not update {doctype}")
 
 
 def update_roles():

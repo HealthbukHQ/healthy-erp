@@ -1,5 +1,5 @@
 {% from "templates/includes/login/macros.html" import alert_banner %}
-{% from "templates/includes/login/healthbuk_auth.html" import brand_panel %}
+{% from "templates/includes/login/cashbuk_auth.html" import brand_panel %}
 {% extends "templates/web.html" %}
 {% block navbar %}
 {% if show_language_picker %}
@@ -76,7 +76,7 @@
 
 {% block head_include %}
 {{ include_style('login.bundle.css') }}
-<link rel="stylesheet" href="/assets/erpnext/css/healthbuk-auth.css?v={{ build_version }}">
+<link rel="stylesheet" href="/assets/erpnext/css/cashbuk-auth.css?v={{ build_version }}">
 {% endblock %}
 
 {% macro logo_section(title=null, subtitle=null, eyebrow=null) %}
@@ -107,7 +107,7 @@
 	<div class="hb-auth-main">
 		<a class="hb-auth-mobile-brand" href="/">
 			<img src="{{ logo }}" alt="" width="36" height="36">
-			<span>{{ app_name or _("HealthBuk ERP") }}</span>
+			<span>{{ app_name or _("CashBuk") }}</span>
 		</a>
 
 		<div class="hb-auth-panels">
@@ -121,7 +121,7 @@
 
 			<section class='for-login'>
 				<div class="login-content page-card flex flex-col gap-5">
-					{{ logo_section(_('Welcome back'), _('Sign in to continue to your HealthBuk workspace.'), _('Sign in')) }}
+					{{ logo_section(_('Welcome back'), _('Sign in to continue to your CashBuk workspace.'), _('Sign in')) }}
 					<div class="signed-in-accounts flex flex-col gap-3">
 						<p class="text-base text-ink-gray-5 mb-0">{{ _("Continue as") }}</p>
 						<div class="signed-in-accounts-list"></div>
@@ -141,7 +141,7 @@
 			{%- if social_login -%}
 			<section class='for-email-login'>
 				<div class="login-content page-card flex flex-col gap-5">
-					{{ logo_section(_('Welcome back'), _('Sign in to continue to your HealthBuk workspace.'), _('Sign in')) }}
+					{{ logo_section(_('Welcome back'), _('Sign in to continue to your CashBuk workspace.'), _('Sign in')) }}
 					<form class="form-signin form-login flex flex-col gap-6" role="form" novalidate>
 						{{ email_login_body() }}
 					</form>
@@ -157,7 +157,7 @@
 
 			<section class='for-signup {{ "signup-disabled" if disable_signup else "" }}'>
 				<div class="login-content page-card flex flex-col gap-5">
-					{{ logo_section(_('Sign Up'), _("Let's set up your account."), _('New to HealthBuk')) }}
+					{{ logo_section(_('Sign Up'), _("Let's set up your account."), _('New to CashBuk')) }}
 					{%- if not disable_signup -%}
 					{{ signup_form_template }}
 					{%- else -%}
@@ -199,7 +199,7 @@
 
 			<section class='for-login-with-email-link'>
 				<div class="login-content page-card flex flex-col gap-5">
-					{{ logo_section(_('Welcome back'), _('Sign in to continue to your HealthBuk workspace.'), _('Email sign in')) }}
+					{{ logo_section(_('Welcome back'), _('Sign in to continue to your CashBuk workspace.'), _('Email sign in')) }}
 					<form class="form-signin form-login-with-email-link hide flex flex-col gap-6" role="form" novalidate>
 						<div class="page-card-body flex flex-col gap-4">
 							{{ alert_banner("success") }}

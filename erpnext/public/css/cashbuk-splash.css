@@ -1,5 +1,5 @@
-/* HealthBuk: bounce the logo on the desk loading screen. */
-@keyframes healthbuk-splash-bounce {
+/* CashBuk: bounce the logo on the desk loading screen. */
+@keyframes cashbuk-splash-bounce {
 	0%,
 	100% {
 		transform: translateY(0);
@@ -10,7 +10,7 @@
 }
 
 .splash img {
-	animation: healthbuk-splash-bounce 1.2s ease-in-out infinite;
+	animation: cashbuk-splash-bounce 1.2s ease-in-out infinite;
 	transform-origin: center;
 	will-change: transform;
 }

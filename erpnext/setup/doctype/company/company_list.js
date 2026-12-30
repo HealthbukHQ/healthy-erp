@@ -1,4 +1,4 @@
-// HealthBuk: a self-hosted installation is single-tenant, so the Facility
+// CashBuk: a self-hosted installation is single-tenant, so the Facility
 // list must not offer "Add Company". The server-side gate is in
 // `erpnext.healthbuk.validate_single_facility`.
 frappe.listview_settings["Company"] = {

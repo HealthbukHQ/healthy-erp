@@ -1,5 +1,5 @@
 /*
- * HealthBuk ERP — guest & authentication screens
+ * CashBuk — guest & authentication screens
  * Login, forgot password, sign up, email-link sign in, two-factor verification,
  * set/update password, switch account and complete sign-up.
  */
@@ -125,18 +125,6 @@ body.hb-auth-page .web-footer {
 	font-size: 1.16rem;
 	font-weight: 700;
 	letter-spacing: -0.025em;
-}
-
-.hb-auth-logo-text small {
-	padding: 3px 6px;
-	border: 1px solid rgba(255, 255, 255, 0.28);
-	border-radius: 6px;
-	background: rgba(255, 255, 255, 0.12);
-	font-size: 0.62rem;
-	font-weight: 700;
-	letter-spacing: 0.12em;
-	line-height: 1;
-	text-transform: uppercase;
 }
 
 .hb-auth-brand-copy {

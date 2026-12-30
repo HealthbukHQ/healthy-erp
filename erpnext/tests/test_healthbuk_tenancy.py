@@ -2005,7 +2005,7 @@ class TestHealthBukTenancy(IntegrationTestCase):
 						"Gammax Integration Facility", "GIFX"
 					)
 			self.assertIn(
-				"Could not set up the HealthBuk integration account",
+				"Could not set up the CashBuk integration account",
 				str(raised.exception),
 			)
 			self.assertFalse(

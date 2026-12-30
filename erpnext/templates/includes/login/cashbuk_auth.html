@@ -1,12 +1,11 @@
 {% macro brand_panel(logo_url=None) -%}
-{% set brand_logo = logo_url if logo_url else "/assets/erpnext/images/healthbuk-logo.png" %}
-<aside class="hb-auth-brand" aria-label="{{ _('About HealthBuk ERP') }}">
+{% set brand_logo = logo_url if logo_url else "/assets/erpnext/images/cashbuk-logo.png" %}
+<aside class="hb-auth-brand" aria-label="{{ _('About CashBuk') }}">
 	<div class="hb-auth-brand-top">
 		<a class="hb-auth-logo" href="/">
 			<img src="{{ brand_logo }}" alt="" width="44" height="44">
 			<span class="hb-auth-logo-text">
-				<strong>{{ _("HealthBuk") }}</strong>
-				<small>{{ _("ERP") }}</small>
+				<strong>{{ _("CashBuk") }}</strong>
 			</span>
 		</a>
 	</div>
@@ -39,6 +38,6 @@
 		</ul>
 	</div>
 
-	<p class="hb-auth-brand-foot">{{ _("Secure access for HealthBuk teams and partners.") }}</p>
+	<p class="hb-auth-brand-foot">{{ _("Secure access for CashBuk teams and partners.") }}</p>
 </aside>
 {%- endmacro %}
