@@ -618,3 +618,4 @@ erpnext.patches.v17_0.setup_healthbuk_erp_integration
 erpnext.patches.v17_0.adopt_legacy_healthbuk_service_items
 erpnext.patches.v17_0.set_cashbuk_branding
 erpnext.patches.v17_0.enforce_healthbuk_integration_id_uniqueness
+erpnext.patches.v17_0.refresh_cashbuk_branding_assets

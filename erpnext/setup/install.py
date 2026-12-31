@@ -23,7 +23,8 @@ from erpnext.setup.doctype.incoterm.incoterm import create_incoterms
 from .default_success_action import get_default_success_action
 
 HEALTHBUK_APP_NAME = "CashBuk"
-HEALTHBUK_LOGO = "/assets/erpnext/images/cashbuk-logo.png"
+HEALTHBUK_LOGO = "/assets/erpnext/images/cashbuk-logo.png?v=cashbuk1"
+HEALTHBUK_FAVICON = "/assets/erpnext/images/cashbuk-favicon.png?v=cashbuk1"
 
 default_mail_footer = """<div style="padding: 7px; text-align: right; color: #888"><small>Sent via
 	<a style="color: #888" href="http://frappe.io/erpnext">CashBuk</a></div>"""
@@ -369,7 +370,7 @@ def add_app_name():
 			{
 				"app_name": HEALTHBUK_APP_NAME,
 				"app_logo": HEALTHBUK_LOGO,
-				"favicon": HEALTHBUK_LOGO,
+				"favicon": HEALTHBUK_FAVICON,
 			},
 		),
 		("Navbar Settings", {"app_logo": HEALTHBUK_LOGO}),
