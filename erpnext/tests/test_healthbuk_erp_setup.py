@@ -8,6 +8,8 @@ from frappe.permissions import add_user_permission
 from frappe.utils import flt, getdate, today
 
 from erpnext.healthbuk_erp_api import (
+	apply_bill_edit,
+	apply_bill_reversal,
 	create_branch,
 	create_cost_center,
 	create_item,
@@ -687,3 +689,266 @@ class TestHealthBukErpSetup(ERPNextTestSuite):
 				)
 			result = find_document("Cost Center", name=other_cc["name"], company=self.company)
 			self.assertFalse(result["found"])
+
+	def test_integration_id_uniqueness_same_company_and_cross_facility(self):
+		suffix = uuid.uuid4().hex[:8]
+		integration_id = f"UNIQ-{suffix}"
+		payload = {
+			"cost_center_name": f"Uniq {suffix}",
+			"integration_id": integration_id,
+		}
+		with self.set_user(self.integration_user):
+			first = create_cost_center(data=payload, company=self.company)
+		self.assertFalse(first["existed"])
+
+		# Same facility + same integration_id + same doctype is blocked.
+		with self.assertRaises(Exception):
+			frappe.get_doc(
+				{
+					"doctype": "Cost Center",
+					"cost_center_name": f"Uniq Dup {suffix}",
+					"company": self.company,
+					"parent_cost_center": get_lookups(company=self.company)["default_cost_center"],
+					"is_group": 0,
+					"integration_id": integration_id,
+				}
+			).insert(ignore_permissions=True)
+
+		# Different facility can reuse the same integration_id.
+		other_company = self._create_company("HB ERP Uniq Facility", "HBU")
+		ensure_facility_erp_setup(other_company)
+		other = create_cost_center(data=payload, company=other_company)
+		self.assertFalse(other["existed"])
+		self.assertNotEqual(other["name"], first["name"])
+		self.assertEqual(other["integration_id"], integration_id)
+
+	def _create_posted_sales_invoice(self, amount=100, methods=None):
+		lookups, item_row = self._set_leaf_group_defaults()
+		item_row = dict(item_row)
+		item_row["rate"] = amount
+		suffix = uuid.uuid4().hex[:8]
+		integration_id = f"BILL-EVT-{suffix}"
+		payload = {
+			"customer": lookups["customer"]["name"],
+			"posting_date": today(),
+			"due_date": today(),
+			"cost_center": lookups["default_ledger_cost_center"],
+			"currency": frappe.db.get_value("Company", self.company, "default_currency"),
+			"conversion_rate": 1,
+			"items": [item_row],
+			"integration_id": integration_id,
+		}
+		with self.set_user(self.integration_user):
+			invoice = create_sales_invoice(data=payload, company=self.company)
+		methods = methods or {"pcash": amount}
+		for key, value in methods.items():
+			if not flt(value):
+				continue
+			with self.set_user(self.integration_user):
+				create_payment_entry(
+					data={
+						"payment_type": "Receive",
+						"party_type": "Customer",
+						"party": lookups["customer"]["name"],
+						"mode_of_payment": {"pcash": "Cash", "card": "Bank", "momo": "Mobile Money", "cheque": "Cheque"}[key],
+						"posting_date": today(),
+						"reference_date": today(),
+						"reference_no": invoice["name"],
+						"paid_amount": value,
+						"received_amount": value,
+						"cost_center": lookups["default_ledger_cost_center"],
+						"integration_id": f"{integration_id}-{key}",
+						"references": [
+							{
+								"reference_doctype": "Sales Invoice",
+								"reference_name": invoice["name"],
+								"allocated_amount": value,
+							}
+						],
+					},
+					company=self.company,
+				)
+		return integration_id, invoice["name"]
+
+	def _create_posted_refund(self, amount=50):
+		lookups = self._lookups()
+		suffix = uuid.uuid4().hex[:8]
+		integration_id = f"refund:{suffix}"
+		item_row = {
+			"item_code": lookups["refund_item"],
+			"qty": 1,
+			"rate": amount,
+			"uom": lookups["default_uom"],
+			"cost_center": lookups["default_ledger_cost_center"],
+		}
+		if lookups.get("default_expense_account"):
+			item_row["expense_account"] = lookups["default_expense_account"]
+		with self.set_user(self.integration_user):
+			invoice = create_purchase_invoice(
+				data={
+					"supplier": lookups["supplier"]["name"],
+					"posting_date": today(),
+					"bill_date": today(),
+					"bill_no": integration_id,
+					"cost_center": lookups["default_ledger_cost_center"],
+					"currency": frappe.db.get_value("Company", self.company, "default_currency"),
+					"conversion_rate": 1,
+					"items": [item_row],
+					"integration_id": integration_id,
+				},
+				company=self.company,
+			)
+			create_payment_entry(
+				data={
+					"payment_type": "Pay",
+					"party_type": "Supplier",
+					"party": lookups["supplier"]["name"],
+					"mode_of_payment": "Cash",
+					"posting_date": today(),
+					"reference_date": today(),
+					"reference_no": invoice["name"],
+					"paid_amount": amount,
+					"received_amount": amount,
+					"cost_center": lookups["default_ledger_cost_center"],
+					"integration_id": f"{integration_id}-pcash",
+					"references": [
+						{
+							"reference_doctype": "Purchase Invoice",
+							"reference_name": invoice["name"],
+							"allocated_amount": amount,
+						}
+					],
+				},
+				company=self.company,
+			)
+		return integration_id, invoice["name"]
+
+	def test_apply_bill_edit_revenue_increase_and_idempotent(self):
+		original_id, original_name = self._create_posted_sales_invoice(amount=100, methods={"pcash": 100})
+		payload = {
+			"event_id": f"evt-{uuid.uuid4().hex[:10]}",
+			"event_type": "edit",
+			"bill_table": "generalbills",
+			"original_uniqueid": original_id,
+			"old_total": 100,
+			"new_total": 150,
+			"old_methods": {"pcash": 100, "card": 0, "momo": 0, "cheque": 0},
+			"new_methods": {"pcash": 150, "card": 0, "momo": 0, "cheque": 0},
+			"date": str(today()),
+		}
+		with self.set_user(self.integration_user):
+			first = apply_bill_edit(data=payload, company=self.company)
+			second = apply_bill_edit(data=payload, company=self.company)
+
+		self.assertEqual(first["status"], "success")
+		self.assertTrue(first["created_count"] >= 1)
+		self.assertEqual(second["status"], "success")
+		self.assertTrue(second["existed"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", original_name, "docstatus"), 1)
+		# original remains unchanged; adjustment docs exist
+		adjustments = frappe.get_all(
+			"Sales Invoice",
+			filters={"company": self.company, "is_return": 0, "integration_id": ["like", f"evt:{payload['event_id']}:sales-invoice%"]},
+			pluck="name",
+		)
+		self.assertEqual(len(adjustments), 1)
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", adjustments[0], "grand_total")), 50)
+
+	def test_apply_bill_edit_revenue_decrease_and_method_swap(self):
+		original_id, original_name = self._create_posted_sales_invoice(
+			amount=100, methods={"pcash": 100, "card": 0, "momo": 0, "cheque": 0}
+		)
+		# decrease total and move remaining to card
+		payload = {
+			"event_id": f"evt-{uuid.uuid4().hex[:10]}",
+			"event_type": "edit",
+			"bill_table": "generalbills",
+			"original_uniqueid": original_id,
+			"old_total": 100,
+			"new_total": 80,
+			"old_methods": {"pcash": 100, "card": 0, "momo": 0, "cheque": 0},
+			"new_methods": {"pcash": 0, "card": 80, "momo": 0, "cheque": 0},
+			"date": str(today()),
+		}
+		with self.set_user(self.integration_user):
+			result = apply_bill_edit(data=payload, company=self.company)
+		self.assertEqual(result["status"], "success")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", original_name, "docstatus"), 1)
+		returns = frappe.get_all(
+			"Sales Invoice",
+			filters={"company": self.company, "is_return": 1, "return_against": original_name, "integration_id": ["like", f"evt:{payload['event_id']}:%"]},
+			fields=["name", "grand_total"],
+		)
+		self.assertEqual(len(returns), 1)
+		self.assertEqual(flt(returns[0].grand_total), -20)
+
+	def test_apply_bill_reversal_revenue_full(self):
+		original_id, original_name = self._create_posted_sales_invoice(amount=75, methods={"pcash": 75})
+		payload = {
+			"event_id": f"evt-{uuid.uuid4().hex[:10]}",
+			"event_type": "reversal",
+			"action": "delete",
+			"bill_table": "generalbills",
+			"original_uniqueid": original_id,
+			"old_total": 75,
+			"new_total": 0,
+			"old_methods": {"pcash": 75, "card": 0, "momo": 0, "cheque": 0},
+			"new_methods": {"pcash": 0, "card": 0, "momo": 0, "cheque": 0},
+			"posted_methods": {"pcash": 75, "card": 0, "momo": 0, "cheque": 0},
+			"date": str(today()),
+		}
+		with self.set_user(self.integration_user):
+			first = apply_bill_reversal(data=payload, company=self.company)
+			second = apply_bill_reversal(data=payload, company=self.company)
+		self.assertEqual(first["status"], "success")
+		self.assertTrue(second["existed"])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", original_name, "docstatus"), 1)
+		credit_notes = frappe.get_all(
+			"Sales Invoice",
+			filters={"company": self.company, "is_return": 1, "return_against": original_name, "integration_id": ["like", f"evt:{payload['event_id']}:%"]},
+			pluck="name",
+		)
+		self.assertEqual(len(credit_notes), 1)
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", credit_notes[0], "grand_total")), -75)
+
+	def test_apply_bill_edit_and_reversal_refund(self):
+		original_id, original_name = self._create_posted_refund(amount=50)
+		edit_payload = {
+			"event_id": f"evt-{uuid.uuid4().hex[:10]}",
+			"event_type": "edit",
+			"bill_table": "refund",
+			"original_uniqueid": original_id,
+			"old_total": 50,
+			"new_total": 30,
+			"old_methods": {"pcash": 50, "card": 0, "momo": 0, "cheque": 0},
+			"new_methods": {"pcash": 30, "card": 0, "momo": 0, "cheque": 0},
+			"date": str(today()),
+		}
+		with self.set_user(self.integration_user):
+			edit = apply_bill_edit(data=edit_payload, company=self.company)
+		self.assertEqual(edit["status"], "success")
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", original_name, "docstatus"), 1)
+		debit_notes = frappe.get_all(
+			"Purchase Invoice",
+			filters={"company": self.company, "is_return": 1, "return_against": original_name},
+			pluck="name",
+		)
+		self.assertTrue(debit_notes)
+
+		rev_payload = {
+			"event_id": f"evt-{uuid.uuid4().hex[:10]}",
+			"event_type": "reversal",
+			"action": "delete",
+			"bill_table": "refund",
+			"original_uniqueid": original_id,
+			"old_total": 30,
+			"new_total": 0,
+			"old_methods": {"pcash": 30, "card": 0, "momo": 0, "cheque": 0},
+			"new_methods": {"pcash": 0, "card": 0, "momo": 0, "cheque": 0},
+			"posted_methods": {"pcash": 30, "card": 0, "momo": 0, "cheque": 0},
+			"date": str(today()),
+		}
+		with self.set_user(self.integration_user):
+			rev = apply_bill_reversal(data=rev_payload, company=self.company)
+		self.assertEqual(rev["status"], "success")
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", original_name, "docstatus"), 1)

@@ -518,6 +518,7 @@ def ensure_erp_integration_setup():
 	ensure_shared_revenue_items()
 	ensure_product_defaults()
 	ensure_shared_modes_of_payment()
+	ensure_integration_id_uniqueness_indexes()
 	companies = frappe.get_all(
 		"Company",
 		filters={"is_platform_facility": 0},
@@ -651,3 +652,179 @@ def get_shared_service_items() -> list[dict]:
 				}
 			)
 	return rows
+
+
+# ---------------------------------------------------------------------------
+# Integration ID uniqueness (per company for company-scoped doctypes)
+# ---------------------------------------------------------------------------
+
+INTEGRATION_ID_UNIQUE_DOCTYPES = ("Sales Invoice", "Purchase Invoice", "Payment Entry", "Branch", "Cost Center", "Item")
+
+
+def _integration_id_index_name(doctype: str) -> str:
+	# MariaDB index names are per-table; Postgres names are schema-scoped. Keep stable & short.
+	return f"hb_integration_id_company_{frappe.scrub(doctype)}"[:63]
+
+
+def _has_integration_id_index(doctype: str) -> bool:
+	table = f"tab{doctype}"
+	index_name = _integration_id_index_name(doctype)
+	if frappe.db.db_type == "postgres":
+		return bool(
+			frappe.db.sql(
+				"""select 1 from pg_indexes where tablename=%s and indexname=%s limit 1""",
+				(table, index_name),
+			)
+		)
+	rows = frappe.db.sql(f"SHOW INDEX FROM `{table}` WHERE Key_name=%s", (index_name,))
+	return bool(rows)
+
+
+def _integration_id_conflicts(doctype: str):
+	table = f"tab{doctype}"
+	meta = frappe.get_meta(doctype)
+	if not meta.get_field("integration_id"):
+		return []
+	name_agg = "string_agg(name::text, ',')" if frappe.db.db_type == "postgres" else "group_concat(name)"
+	null_empty = "coalesce(integration_id, '')" if frappe.db.db_type == "postgres" else "ifnull(integration_id, '')"
+	from_clause = f'"{table}"' if frappe.db.db_type == "postgres" else f"`{table}`"
+	if meta.get_field("company"):
+		return frappe.db.sql(
+			f"""
+			select company, integration_id, count(*) as count, {name_agg} as names
+			from {from_clause}
+			where {null_empty} != ''
+			group by company, integration_id
+			having count(*) > 1
+			""",
+			as_dict=True,
+		)
+	return frappe.db.sql(
+		f"""
+		select integration_id, count(*) as count, {name_agg} as names
+		from {from_clause}
+		where {null_empty} != ''
+		group by integration_id
+		having count(*) > 1
+		""",
+		as_dict=True,
+	)
+
+
+def audit_integration_id_uniqueness() -> list[dict]:
+	conflicts = []
+	for doctype in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		if not meta.get_field("integration_id"):
+			continue
+		for row in _integration_id_conflicts(doctype):
+			conflicts.append({"doctype": doctype, **row})
+	return conflicts
+
+
+def ensure_integration_id_uniqueness_indexes():
+	"""Create unique DB indexes for integration_id after auditing duplicates.
+
+	For company-scoped doctypes uniqueness is (company, integration_id).
+	For Item (shared master) uniqueness is global on integration_id.
+	Empty/null integration IDs are ignored by using partial/filtered indexes where
+	supported; on MariaDB/MySQL multiple NULLs are allowed but empty strings are not,
+	so we normalize empties to NULL.
+	"""
+	ensure_integration_id_fields()
+	for doctype in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		if not meta.get_field("integration_id"):
+			continue
+		table = f"tab{doctype}"
+		# Normalize empty strings to NULL so unique index doesn't treat them as duplicates.
+		if frappe.db.db_type == "postgres":
+			frappe.db.sql(f'update "{table}" set integration_id = null where integration_id = \'\'')
+		else:
+			frappe.db.sql(f"update `{table}` set integration_id = null where integration_id = ''")
+
+	conflicts = audit_integration_id_uniqueness()
+	if conflicts:
+		details = "; ".join(
+			f"{row['doctype']} {row.get('company') or '-'} integration_id={row.get('integration_id')} names={row.get('names')}"
+			for row in conflicts[:20]
+		)
+		frappe.throw(
+			_("Cannot enforce HealthBuk integration_id uniqueness; resolve duplicates first: {0}").format(details),
+			frappe.ValidationError,
+		)
+
+	for doctype in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		if not meta.get_field("integration_id"):
+			continue
+		table = f"tab{doctype}"
+		index_name = _integration_id_index_name(doctype)
+		if _has_integration_id_index(doctype):
+			continue
+		has_company = bool(meta.get_field("company"))
+		if frappe.db.db_type == "postgres":
+			if has_company:
+				frappe.db.sql_ddl(
+					f'CREATE UNIQUE INDEX "{index_name}" ON "{table}" ("company", "integration_id") '
+					f"WHERE integration_id IS NOT NULL AND integration_id <> ''"
+				)
+			else:
+				frappe.db.sql_ddl(
+					f'CREATE UNIQUE INDEX "{index_name}" ON "{table}" ("integration_id") '
+					f"WHERE integration_id IS NOT NULL AND integration_id <> ''"
+				)
+		else:
+			# MariaDB/MySQL: allow many NULLs, but we normalized '' to NULL above.
+			columns = ("company", "integration_id") if has_company else ("integration_id",)
+			try:
+				frappe.db.add_unique(doctype, list(columns), constraint_name=index_name)
+			except Exception:
+				# Fall back to raw SQL for clarity/idempotency.
+				cols = ", ".join(f"`{c}`" for c in columns)
+				frappe.db.sql_ddl(f"ALTER TABLE `{table}` ADD UNIQUE INDEX `{index_name}` ({cols})")
+
+
+def validate_integration_id_uniqueness(doc, method=None):
+	integration_id = getattr(doc, "integration_id", None)
+	if integration_id is None:
+		return
+	integration_id = str(integration_id).strip()
+	if not integration_id:
+		# Normalize empty to None so DB unique index allows multiple rows.
+		if doc.get("integration_id") == "":
+			doc.integration_id = None
+		return
+	if doc.doctype not in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		# Only enforce for known sync-scoped doctypes.
+		return
+	meta = frappe.get_meta(doc.doctype)
+	if not meta.get_field("integration_id"):
+		return
+
+	filters = {"integration_id": integration_id, "name": ["!=", doc.name]}
+	if meta.get_field("company") and doc.get("company"):
+		filters["company"] = doc.company
+	elif meta.get_field("company") and not doc.get("company"):
+		# Company-scoped docs must have company; other validation will catch this.
+		return
+
+	existing = frappe.db.get_value(doc.doctype, filters, "name")
+	if existing:
+		if doc.get("company"):
+			frappe.throw(
+				_("{0} integration_id {1} is already used by {2} in facility {3}.").format(
+					doc.doctype, integration_id, existing, doc.company
+				),
+				frappe.DuplicateEntryError,
+			)
+		frappe.throw(
+			_("{0} integration_id {1} is already used by {2}.").format(doc.doctype, integration_id, existing),
+			frappe.DuplicateEntryError,
+		)
