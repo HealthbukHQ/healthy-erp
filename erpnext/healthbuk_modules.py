@@ -51,14 +51,32 @@ NON_SELECTABLE_BUSINESS_MODULES = frozenset(
 	}
 )
 
-# Base-module items have no selectable module owner.  Keep only platform/UI
-# essentials open to facilities; reports and other base pages stay blocked
-# (the Setup menu allow-list is applied separately in healthbuk_tenancy).
-BASE_MODULE_ALLOWED_PAGES = frozenset(
-	{"dashboard-view", "desktop", "notifications", "profile", "search"}
+# Base-module items have no selectable module owner.  Facilities get these by
+# default (core ERPNext UI such as report-print); only platform/system-only
+# items are explicitly blocked.
+PLATFORM_ONLY_PAGES = frozenset(
+	{
+		"backups",
+		"permission-manager",
+		"print-designer-migration",
+		"print-format-builder",
+		"setup-wizard",
+		"workflow-builder",
+		"workspace-restore",
+	}
 )
-BASE_MODULE_ALLOWED_REPORTS: frozenset[str] = frozenset()
-BASE_MODULE_ALLOWED_WORKSPACES = frozenset({"Home"})
+BASE_MODULE_BLOCKED_PAGES = PLATFORM_ONLY_PAGES
+BASE_MODULE_BLOCKED_REPORTS = frozenset(
+	{
+		"Audit System Hooks",
+		"Database Storage Usage By Tables",
+		"Document Share Report",
+		"Permitted Documents For User",
+		"Prepared Report Analytics",
+		"User Doctype Permissions",
+	}
+)
+BASE_MODULE_BLOCKED_WORKSPACES = frozenset({"ERPNext Settings"})
 
 # Standard ERPNext roles a facility admin/user receives for each enabled module.
 # Every role here is inside ``FACILITY_ROLE_CEILING``.
@@ -443,15 +461,17 @@ def _is_shared_support_doctype(doctype: str, owners: set[str]) -> bool:
 
 
 def base_module_item_allowed(item_type: str, name: str | None) -> bool:
-	"""Base/Setup-owned items stay closed unless explicitly allow-listed."""
+	"""Base/core items are available unless they are platform-only."""
 	item_type = (item_type or "").lower()
+	if not name:
+		return False
 	if item_type == "page":
-		return bool(name) and name in BASE_MODULE_ALLOWED_PAGES
+		return name not in BASE_MODULE_BLOCKED_PAGES
 	if item_type == "report":
-		return bool(name) and name in BASE_MODULE_ALLOWED_REPORTS
+		return name not in BASE_MODULE_BLOCKED_REPORTS
 	if item_type == "workspace":
-		return bool(name) and name in BASE_MODULE_ALLOWED_WORKSPACES
-	return False
+		return name not in BASE_MODULE_BLOCKED_WORKSPACES
+	return True
 
 
 def facility_supports_module(module: str | None, modules: set[str]) -> bool:

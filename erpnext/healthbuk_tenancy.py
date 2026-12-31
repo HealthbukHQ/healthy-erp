@@ -46,6 +46,7 @@ from erpnext.healthbuk_doctype_registry import (
 from erpnext.healthbuk_modules import (
 	DEFAULT_FACILITY_MODULES,
 	NON_SELECTABLE_BUSINESS_MODULES,
+	PLATFORM_ONLY_PAGES,
 	SELECTABLE_MODULE_SET,
 	SELECTABLE_MODULES,
 	base_module_item_allowed,
@@ -336,8 +337,7 @@ def _report_allowed(
 	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
 		return False
 	if owners:
-		# Base-module reports are not on a facility allow-list.
-		return False
+		return base_module_item_allowed("report", name)
 	return True
 
 
@@ -3111,18 +3111,6 @@ def get_doctype_module_safe(doctype: str) -> str | None:
 		return None
 
 
-PLATFORM_ONLY_PAGES = frozenset(
-	{
-		"backups",
-		"permission-manager",
-		"print-designer-migration",
-		"print-format-builder",
-		"setup-wizard",
-		"workflow-builder",
-		"workspace-restore",
-	}
-)
-
 FACILITY_ADMIN_SIDEBAR_ALLOW = {
 	"Setup": frozenset(
 		{
@@ -3311,7 +3299,7 @@ def _boot_workspace_allowed(
 		return bool(owners.intersection(enabled_modules))
 	if any(owner in NON_SELECTABLE_BUSINESS_MODULES for owner in owners):
 		return False
-	return workspace_name in {"Home"}
+	return base_module_item_allowed("workspace", workspace_name)
 
 
 def _workspace_page_allowed(user, page: dict, enabled_modules: set[str], allowed: set[str]) -> bool:

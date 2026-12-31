@@ -32,6 +32,7 @@ from erpnext.healthbuk_install import (
 )
 from erpnext.healthbuk_modules import (
 	SELECTABLE_MODULES,
+	base_module_item_allowed,
 	clear_module_cache,
 	facility_supports_doctype,
 	facility_supports_item,
@@ -484,6 +485,36 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			finally:
 				frappe.local.form_dict = old_form
 				frappe.local.request = old_request
+
+	def test_base_ui_pages_and_reports_allowed_by_default_for_facility_admin(self):
+		arena_admin = self._make_user(
+			"_hb_base_ui_adm@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		self._set_modules(ARENA, {"Accounts"})
+		# Core pages used by enabled modules (report print preview) are allowed
+		# without per-page allow-listing; platform-only pages stay blocked.
+		self.assertTrue(base_module_item_allowed("page", "report-print"))
+		self.assertTrue(base_module_item_allowed("report", "General Ledger"))
+		self.assertFalse(base_module_item_allowed("page", "permission-manager"))
+		self.assertFalse(base_module_item_allowed("report", "Audit System Hooks"))
+		self.assertTrue(facility_supports_item("page", "report-print", ARENA))
+		with self.set_user(arena_admin):
+			_guard_doctype_request("read", "Page", "report-print")
+			old_form = getattr(frappe.local, "form_dict", None)
+			try:
+				frappe.local.form_dict = {"report_name": "General Ledger"}
+				_guard_report_request("report", "frappe.desk.query_report.run", arena_admin)
+			finally:
+				frappe.local.form_dict = old_form
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("read", "Page", "permission-manager")
+		# A selectable module the facility does not have is still blocked.
+		self._set_modules(ARENA, {"Accounts"})
+		with self.set_user(arena_admin):
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("read", "Sales Order")
 
 	def test_fiscal_year_scoped_through_companies_child_table(self):
 		frappe.db.set_value("Company", PLATFORM, "is_platform_facility", 0)
