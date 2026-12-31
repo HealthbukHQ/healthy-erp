@@ -83,9 +83,12 @@ def setup_company(args):  # nosemgrep
 	from erpnext.healthbuk import is_cloud
 
 	if is_cloud():
-		# The shared platform's first Facility is the CashBuk operator.
-		args["company_name"] = "CashBuk"
-		args["company_abbr"] = "CB"
+		# The shared platform's first Facility defaults to the CashBuk operator,
+		# but the superadmin may rename it during first-time setup.
+		if not (args.get("company_name") or "").strip():
+			args["company_name"] = "CashBuk"
+		if not (args.get("company_abbr") or "").strip():
+			args["company_abbr"] = "CB"
 	fixtures.install_company(args)
 
 
