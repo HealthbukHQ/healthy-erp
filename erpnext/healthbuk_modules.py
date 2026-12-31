@@ -103,7 +103,13 @@ SHARED_ITEM_MODULES = {
 	# Verified against the installed Page/Report/Workspace data: each target
 	# keeps its own module plus every selectable module whose workspace,
 	# sidebar or core DocType flow brings the user to it.
-	"doctype": {},
+	"doctype": {
+		# Buying dashboard charts and reports (Material Request Analysis,
+		# Purchase Receipt Trends / Top Suppliers) read these Stock-owned
+		# transactions, and the Buying flow raises them from Purchase Orders.
+		"Material Request": frozenset({"Buying", "Stock"}),
+		"Purchase Receipt": frozenset({"Buying", "Stock"}),
+	},
 	"page": {
 		"permission-manager": frozenset({"Core", "Setup", "Users"}),
 		"point-of-sale": frozenset({"Accounts", "Selling"}),

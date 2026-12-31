@@ -319,6 +319,31 @@ class TestHealthBukTenancy(IntegrationTestCase):
 				)
 				_guard_doctype_request("read", master)
 
+	def test_buying_dashboard_receipt_and_request_doctypes_are_shared_with_stock(self):
+		arena_admin = self._make_user(
+			"_hb_buying_dash_adm@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		self._set_modules(ARENA, {"Buying"})
+		for doctype in ("Material Request", "Purchase Receipt"):
+			self.assertTrue(facility_supports_doctype(doctype, ARENA), doctype)
+			with self.set_user(arena_admin):
+				_guard_doctype_request("read", doctype)
+		with self.set_user(arena_admin):
+			old_form = getattr(frappe.local, "form_dict", None)
+			try:
+				frappe.local.form_dict = {"report_name": "Purchase Receipt Trends"}
+				_guard_report_request(
+					"report", "frappe.desk.query_report.run", arena_admin
+				)
+			finally:
+				frappe.local.form_dict = old_form
+		# Still blocked when neither Buying nor Stock is enabled.
+		self._set_modules(ARENA, {"Accounts"})
+		for doctype in ("Material Request", "Purchase Receipt"):
+			self.assertFalse(facility_supports_doctype(doctype, ARENA), doctype)
+
 	def test_nonselectable_modules_blocked_by_url_list_and_api(self):
 		arena_admin = self._make_user(
 			"_hb_nonselect_adm@example.com",
