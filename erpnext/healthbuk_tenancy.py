@@ -2505,6 +2505,14 @@ def _guard_client_method(method_path: str, user: str, http_method: str = "GET"):
 		form = {}
 	method_path = method_path.rstrip("/")
 
+	if method_path in (
+		"frappe.model.utils.user_settings.get",
+		"frappe.model.utils.user_settings.save",
+	):
+		# The ``doctype`` argument is a User Settings key and may be a Report
+		# name (for example "General Ledger"), not a model DocType.
+		return
+
 	if method_path in ("run_doc_method", "frappe.handler.run_doc_method"):
 		dt = form.get("dt") or form.get("doctype")
 		dn = form.get("dn") or form.get("docname") or form.get("name")

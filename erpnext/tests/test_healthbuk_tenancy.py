@@ -514,6 +514,18 @@ class TestHealthBukTenancy(IntegrationTestCase):
 				frappe.local.form_dict = old_form
 			with self.assertRaises(frappe.PermissionError):
 				_guard_doctype_request("read", "Page", "permission-manager")
+			# Report pages fetch User Settings with the Report name as ``doctype``.
+			old_form = getattr(frappe.local, "form_dict", None)
+			try:
+				frappe.local.form_dict = {"doctype": "General Ledger"}
+				_guard_client_method(
+					"frappe.model.utils.user_settings.get", arena_admin, "POST"
+				)
+				_guard_client_method(
+					"frappe.model.utils.user_settings.save", arena_admin, "POST"
+				)
+			finally:
+				frappe.local.form_dict = old_form
 		# A selectable module the facility does not have is still blocked.
 		self._set_modules(ARENA, {"Accounts"})
 		with self.set_user(arena_admin):
