@@ -330,15 +330,14 @@ erpnext.company.can_manage_healthbuk_integration = function () {
 
 erpnext.company.apply_facility_user_limit_permissions = function (frm) {
 	const canManage = erpnext.company.can_manage_healthbuk_integration();
+	frm.toggle_display("is_platform_facility", false);
 	if (!canManage) {
-		frm.toggle_display("is_platform_facility", false);
 		frm.toggle_display(
 			["section_break_user_limit", "enable_user_limit", "max_users"],
 			false
 		);
 		return;
 	}
-	frm.toggle_display("is_platform_facility", true);
 	frm.toggle_display(["section_break_user_limit", "enable_user_limit", "max_users"], true);
 	frm.set_df_property("enable_user_limit", "read_only", 0);
 	frm.set_df_property("max_users", "read_only", frm.doc.enable_user_limit ? 0 : 1);
