@@ -109,6 +109,9 @@ SHARED_ITEM_MODULES = {
 		# transactions, and the Buying flow raises them from Purchase Orders.
 		"Material Request": frozenset({"Buying", "Stock"}),
 		"Purchase Receipt": frozenset({"Buying", "Stock"}),
+		# Selling's Top Customers chart uses the Delivery Note Trends report
+		# (Stock) and delivery is part of the Selling flow.
+		"Delivery Note": frozenset({"Selling", "Stock"}),
 	},
 	"page": {
 		"permission-manager": frozenset({"Core", "Setup", "Users"}),
@@ -127,6 +130,7 @@ SHARED_ITEM_MODULES = {
 		"BOM Search": frozenset({"Manufacturing", "Stock"}),
 		"Billed Items To Be Received": frozenset({"Accounts", "Buying"}),
 		"Customer Credit Balance": frozenset({"Accounts", "Selling"}),
+		"Delivery Note Trends": frozenset({"Selling", "Stock"}),
 		"Database Storage Usage By Tables": frozenset({"Core", "System"}),
 		"Document Share Report": frozenset({"Core", "Users"}),
 		"Electronic Invoice Register": frozenset({"Accounts", "Regional"}),

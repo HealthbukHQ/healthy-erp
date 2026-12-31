@@ -344,6 +344,58 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		for doctype in ("Material Request", "Purchase Receipt"):
 			self.assertFalse(facility_supports_doctype(doctype, ARENA), doctype)
 
+	def test_dashboard_widgets_resolve_with_only_their_module_enabled(self):
+		"""Every selectable module's Dashboard widgets must work on their own.
+
+		Catches new module dashboards that reference DocTypes or reports owned
+		by another module without declaring the sharing in healthbuk_modules.
+		"""
+		for module in SELECTABLE_MODULES:
+			self._set_modules(ARENA, {module})
+			dashboards = frappe.get_all(
+				"Dashboard",
+				filters={"module": module},
+				pluck="name",
+				ignore_permissions=True,
+			)
+			for dashboard_name in dashboards:
+				dashboard = frappe.get_doc("Dashboard", dashboard_name)
+				for row in dashboard.get("charts") or []:
+					chart = frappe.get_doc("Dashboard Chart", row.chart)
+					if chart.document_type:
+						self.assertTrue(
+							facility_supports_doctype(chart.document_type, ARENA),
+							f"{module} dashboard {dashboard_name} chart {chart.name} "
+							f"uses unsupported DocType {chart.document_type}",
+						)
+					if chart.report_name:
+						self.assertTrue(
+							facility_supports_item("report", chart.report_name, ARENA),
+							f"{module} dashboard {dashboard_name} chart {chart.name} "
+							f"uses unsupported report {chart.report_name}",
+						)
+						report = frappe.db.get_value(
+							"Report",
+							chart.report_name,
+							["module", "ref_doctype"],
+							as_dict=True,
+						)
+						if report and report.ref_doctype:
+							self.assertTrue(
+								facility_supports_doctype(report.ref_doctype, ARENA),
+								f"{module} dashboard {dashboard_name} chart {chart.name} "
+								f"report {chart.report_name} references unsupported "
+								f"DocType {report.ref_doctype}",
+							)
+				for row in dashboard.get("cards") or []:
+					card = frappe.get_doc("Number Card", row.card)
+					if card.document_type:
+						self.assertTrue(
+							facility_supports_doctype(card.document_type, ARENA),
+							f"{module} dashboard {dashboard_name} card {card.name} "
+							f"uses unsupported DocType {card.document_type}",
+						)
+
 	def test_nonselectable_modules_blocked_by_url_list_and_api(self):
 		arena_admin = self._make_user(
 			"_hb_nonselect_adm@example.com",
