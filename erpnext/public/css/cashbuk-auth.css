@@ -633,13 +633,7 @@ body.hb-auth-page .web-footer {
 	}
 
 	.hb-auth .login-content.page-card .app-logo {
-		display: block;
-		width: 40px;
-		height: 40px;
-		padding: 3px;
-		border-radius: 11px;
-		box-shadow: 0 6px 16px rgba(45, 20, 78, 0.1);
-		object-fit: contain;
+		display: none;
 	}
 
 	.hb-auth .page-card-head {
