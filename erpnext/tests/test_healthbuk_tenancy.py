@@ -92,6 +92,10 @@ class TestHealthBukDoctypeClassification(IntegrationTestCase):
 		self.assertEqual(classify_doctype("Sales Invoice Item"), "child")
 		self.assertIsNone(classify_doctype("Definitely Not A HealthBuk DocType"))
 
+	def test_stored_print_is_reference_scoped(self):
+		# Frappe's print preview stores generated prints with reference_doctype/name.
+		self.assertEqual(classify_doctype("Stored Print"), "reference")
+
 
 class TestHealthBukTenancy(IntegrationTestCase):
 	@classmethod

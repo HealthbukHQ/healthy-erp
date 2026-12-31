@@ -207,6 +207,7 @@ FACILITY_REFERENCE_DOCTYPES = {
 	'File',
 	'Notification Log',
 	'Quality Feedback',
+	'Stored Print',
 	'Tag Link',
 	'ToDo',
 	'Version',
