@@ -81,7 +81,7 @@
 
 {% macro logo_section(title=null, subtitle=null, eyebrow=null) %}
 <div class="page-card-head flex flex-col items-start gap-4 text-left">
-	<img class="app-logo" src="{{ logo }}" alt="{{ app_name | e }}">
+	<img class="app-logo" src="{{ logo }}?v={{ build_version }}" alt="{{ app_name | e }}">
 	<div class="page-card-head-text flex flex-col gap-1.5 w-full">
 		{% if eyebrow %}
 		<span class="hb-auth-card-eyebrow">{{ _(eyebrow) }}</span>
@@ -106,7 +106,7 @@
 
 	<div class="hb-auth-main">
 		<a class="hb-auth-mobile-brand" href="/">
-			<img src="{{ logo }}" alt="" width="36" height="36">
+			<img src="{{ logo }}?v={{ build_version }}" alt="" width="36" height="36">
 			<span>{{ app_name or _("CashBuk") }}</span>
 		</a>
 

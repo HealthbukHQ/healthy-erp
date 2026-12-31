@@ -1,5 +1,5 @@
 {% macro brand_panel(logo_url=None) -%}
-{% set brand_logo = logo_url if logo_url else "/assets/erpnext/images/cashbuk-logo.png" %}
+{% set brand_logo = (logo_url if logo_url else "/assets/erpnext/images/cashbuk-logo.png") ~ "?v=cashbuk1" %}
 <aside class="hb-auth-brand" aria-label="{{ _('About CashBuk') }}">
 	<div class="hb-auth-brand-top">
 		<a class="hb-auth-logo" href="/">
