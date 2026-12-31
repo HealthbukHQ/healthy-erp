@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""HealthBuk facility module entitlements.
+"""CashBuk facility module entitlements.
 
 The platform superadmin chooses which ERPNext modules a Facility (Company)
 may use.  ``Accounts`` is offered by default but can be removed.  Everything
@@ -162,6 +162,7 @@ SUPPORT_DOCTYPES_BY_MODULE = {
 		{
 			"Account",
 			"Brand",
+			"Buying Settings",
 			"Cost Center",
 			"Customer",
 			"Customer Group",
@@ -174,8 +175,11 @@ SUPPORT_DOCTYPES_BY_MODULE = {
 			"Payment Term",
 			"Payment Terms Template",
 			"Price List",
+			"Projects Settings",
 			"Purchase Taxes and Charges Template",
 			"Sales Taxes and Charges Template",
+			"Selling Settings",
+			"Stock Settings",
 			"Supplier",
 			"Supplier Group",
 			"Tax Category",
@@ -642,7 +646,7 @@ def validate_facility_modules(doc, method=None):
 	):
 		if before_modules != after_modules:
 			frappe.throw(
-				frappe._("Only the HealthBuk superadmin can change a facility's modules."),
+				frappe._("Only the CashBuk superadmin can change a facility's modules."),
 				frappe.PermissionError,
 			)
 	if doc.is_new() or before_modules != after_modules:

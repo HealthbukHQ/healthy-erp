@@ -3,7 +3,7 @@
 
 """Static classification of every DocType shipped with this site.
 
-HealthBuk denies non-platform users access to a DocType that is not listed here.
+CashBuk denies non-platform users access to a DocType that is not listed here.
 Child tables inherit the classification of their parent. Keep this registry in sync
 when adding DocTypes; `test_healthbuk_doctype_classification` enforces coverage.
 """

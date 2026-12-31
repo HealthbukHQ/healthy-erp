@@ -15,6 +15,9 @@
   "abbr",
   "is_platform_facility",
   "enabled_modules",
+  "section_break_user_limit",
+  "enable_user_limit",
+  "max_users",
   "section_break_facility_admin",
   "facility_admin_name",
   "facility_admin_email",
@@ -194,7 +197,7 @@
   },
   {
    "default": "0",
-   "description": "HealthBuk's own operating facility. This is not a customer facility.",
+   "description": "CashBuk's own operating facility. This is not a customer facility.",
    "fieldname": "is_platform_facility",
    "fieldtype": "Check",
    "in_list_view": 1,
@@ -202,11 +205,33 @@
    "read_only": 1
   },
   {
-   "description": "Modules this facility may use. Accounts is enabled by default and can be removed by the HealthBuk superadmin.",
+   "description": "Modules this facility may use. Accounts is enabled by default and can be removed by the CashBuk superadmin.",
    "fieldname": "enabled_modules",
    "fieldtype": "Table",
    "label": "Enabled Modules",
    "options": "Facility Module"
+  },
+  {
+   "collapsible": 1,
+   "description": "Limit the number of additional users the facility admin can create. Setup-created accounts (facility admin and integration user) are not counted.",
+   "fieldname": "section_break_user_limit",
+   "fieldtype": "Section Break",
+   "label": "User Limit"
+  },
+  {
+   "default": "0",
+   "description": "When enabled, the facility admin can create up to the maximum number of additional users below.",
+   "fieldname": "enable_user_limit",
+   "fieldtype": "Check",
+   "label": "Enable User Limit"
+  },
+  {
+   "default": "0",
+   "description": "Maximum additional users the facility admin can create. Minimum 1 when the limit is enabled; 0 when disabled.",
+   "fieldname": "max_users",
+   "fieldtype": "Int",
+   "label": "Maximum Users",
+   "read_only_depends_on": "eval:!doc.enable_user_limit"
   },
   {
    "collapsible": 1,
@@ -237,14 +262,14 @@
   },
   {
    "collapsible": 1,
-   "description": "Create a dedicated integration account with API keys so HealthBuk apps can connect to this facility. Facility admins can view and copy the keys but cannot change them.",
+   "description": "Create a dedicated integration account with API keys so CashBuk apps can connect to this facility. Facility admins can view and copy the keys but cannot change them.",
    "fieldname": "section_break_healthbuk_integration",
    "fieldtype": "Section Break",
-   "label": "HealthBuk Integration"
+   "label": "CashBuk Integration"
   },
   {
    "default": "No",
-   "description": "Enable a dedicated integration user with API keys for HealthBuk apps. Switching this off disables the integration user and clears its keys.",
+   "description": "Enable a dedicated integration user with API keys for CashBuk apps. Switching this off disables the integration user and clears its keys.",
    "fieldname": "integration_enabled",
    "fieldtype": "Select",
    "label": "Integration Account",
@@ -277,7 +302,7 @@
   },
   {
    "depends_on": "eval:doc.integration_enabled=='Yes'",
-   "description": "Encrypted copy of the integration API secret for copying to HealthBuk apps. The superadmin can rotate it; it is never shown as a normal form field.",
+   "description": "Encrypted copy of the integration API secret for copying to CashBuk apps. The superadmin can rotate it; it is never shown as a normal form field.",
    "fieldname": "integration_secret_key",
    "fieldtype": "Password",
    "label": "Integration Secret Key",

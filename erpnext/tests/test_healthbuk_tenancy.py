@@ -235,10 +235,14 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		self.assertFalse(facility_supports_doctype("Sales Order", ARENA))
 		# Accounts still needs these shared masters when Selling/Buying/Stock are off.
 		for master in (
+			"Buying Settings",
 			"Customer",
 			"Item",
 			"Location",
 			"Price List",
+			"Projects Settings",
+			"Selling Settings",
+			"Stock Settings",
 			"Supplier",
 			"Warehouse",
 		):
@@ -274,6 +278,15 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			_guard_doctype_request("read", "Customer")
 			# Sales Invoice Item has an accounting-dimension Location link.
 			_guard_doctype_request("read", "Location")
+			# Purchase Invoice refresh reads Buying Settings even when the
+			# Buying module is disabled; shared settings stay read-only.
+			_guard_doctype_request("read", "Purchase Invoice")
+			_guard_doctype_request("read", "Buying Settings")
+			_guard_doctype_request("read", "Selling Settings")
+			_guard_doctype_request("read", "Stock Settings")
+			_guard_doctype_request("read", "Projects Settings")
+			with self.assertRaises(frappe.PermissionError):
+				_guard_doctype_request("write", "Buying Settings")
 
 		# Selling only: Sales Order allowed, Accounts-only Account blocked.
 		self._set_modules(ARENA, {"Selling"})
@@ -850,6 +863,128 @@ class TestHealthBukTenancy(IntegrationTestCase):
 			shared.description = "Facility attempt"
 			with self.assertRaises(frappe.PermissionError):
 				shared.save()
+
+	def test_facility_user_limit_fields_default_minimum_and_protection(self):
+		arena_admin = self._make_user(
+			"_hb_limit_fields_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		superadmin = self._make_user(
+			"_hb_limit_fields_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		defaults = frappe.db.get_value(
+			"Company", ARENA, ["enable_user_limit", "max_users"], as_dict=True
+		)
+		self.assertEqual(int(defaults.get("enable_user_limit") or 0), 0)
+		self.assertEqual(int(defaults.get("max_users") or 0), 0)
+
+		with self.set_user(superadmin):
+			company = frappe.get_doc("Company", ARENA)
+			company.enable_user_limit = 1
+			company.max_users = 0
+			company.save()
+			company.reload()
+			self.assertEqual(company.enable_user_limit, 1)
+			self.assertEqual(company.max_users, 1)
+
+			company.enable_user_limit = 0
+			company.max_users = 5
+			company.save()
+			company.reload()
+			self.assertEqual(company.enable_user_limit, 0)
+			self.assertEqual(company.max_users, 0)
+
+			company.enable_user_limit = 1
+			company.max_users = 2
+			company.save()
+
+		with self.set_user(arena_admin):
+			company = frappe.get_doc("Company", ARENA)
+			company.enable_user_limit = 0
+			company.max_users = 0
+			with self.assertRaises(frappe.PermissionError):
+				company.save()
+
+	def test_facility_admin_cannot_exceed_facility_user_limit(self):
+		arena_admin = self._make_user(
+			"_hb_limit_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		integration_user = self._make_user(
+			"_hb_limit_integration@example.com",
+			[FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		superadmin = self._make_user(
+			"_hb_limit_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		frappe.db.set_value(
+			"Company",
+			ARENA,
+			{
+				"facility_admin_email": arena_admin,
+				"integration_user": integration_user,
+				"enable_user_limit": 1,
+				"max_users": 1,
+			},
+		)
+
+		with self.set_user(arena_admin):
+			first = frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": "_hb_limit_staff_one@example.com",
+					"first_name": "Limit Staff One",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Accounts User"}],
+				}
+			).insert()
+
+			with self.assertRaises(frappe.ValidationError):
+				frappe.get_doc(
+					{
+						"doctype": "User",
+						"email": "_hb_limit_staff_two@example.com",
+						"first_name": "Limit Staff Two",
+						"send_welcome_email": 0,
+						"roles": [{"role": "Accounts User"}],
+					}
+				).insert()
+
+			first_doc = frappe.get_doc("User", first.name)
+			first_doc.enabled = 0
+			first_doc.save()
+			second = frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": "_hb_limit_staff_two@example.com",
+					"first_name": "Limit Staff Two",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Accounts User"}],
+				}
+			).insert()
+
+			first_doc = frappe.get_doc("User", first.name)
+			first_doc.enabled = 1
+			with self.assertRaises(frappe.ValidationError):
+				first_doc.save()
+
+		# The platform superadmin is not bound by the facility admin's user limit.
+		with self.set_user(superadmin):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": "_hb_limit_super_created@example.com",
+					"first_name": "Limit Super Created",
+					"send_welcome_email": 0,
+					"roles": [{"role": FACILITY_USER_ROLE}],
+				}
+			).insert()
+		self.assertTrue(frappe.db.exists("User", second.name))
 
 	def test_facility_admin_user_management_scope_and_role_ceiling(self):
 		arena_admin = self._make_user(
@@ -1432,6 +1567,68 @@ class TestHealthBukTenancy(IntegrationTestCase):
 		self.assertEqual(bootinfo["home_shell"], "Accounts")
 		self.assertNotIn("Selling", bootinfo["module_app"])
 
+	def test_facility_boot_dashboard_route_is_their_nearest_dashboard(self):
+		arena_admin = self._make_user(
+			"_hb_dashboard_route_admin@example.com",
+			[FACILITY_ADMIN_ROLE, FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		facility_user = self._make_user(
+			"_hb_dashboard_route_user@example.com",
+			[FACILITY_USER_ROLE],
+			company=ARENA,
+		)
+		superadmin = self._make_user(
+			"_hb_dashboard_route_super@example.com",
+			[SUPERADMIN_ROLE, "System Manager"],
+		)
+		self._set_modules(ARENA, {"Accounts"})
+
+		new_boot = lambda: {
+			"user": {},
+			"module_sidebars": {
+				"Accounts": {
+					"name": "Accounts",
+					"module": "Accounts",
+					"items": [
+						{
+							"type": "Link",
+							"label": "Home",
+							"link_type": "Workspace",
+							"link_to": "Accounting",
+						},
+						{"type": "Link", "label": "Account", "link_type": "DocType", "link_to": "Account"},
+					],
+					"workspaces": ["Invoicing", "Accounting"],
+				}
+			},
+			"workspaces": {
+				"pages": [
+					{"name": "Invoicing", "module": "Accounts", "title": "Invoicing", "public": 1},
+					{"name": "Accounting", "module": "Accounts", "title": "Accounting", "public": 1},
+				]
+			},
+			"home_shell": "Accounts",
+		}
+
+		with self.set_user(arena_admin):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertTrue(bootinfo["healthbuk_is_facility_user"])
+			self.assertEqual(bootinfo["healthbuk_dashboard_route"], "/desk/accounts/accounting")
+
+		with self.set_user(facility_user):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertTrue(bootinfo["healthbuk_is_facility_user"])
+			self.assertEqual(bootinfo["healthbuk_dashboard_route"], "/desk/accounts/invoicing")
+
+		with self.set_user(superadmin):
+			bootinfo = new_boot()
+			extend_bootinfo(bootinfo=bootinfo)
+			self.assertFalse(bootinfo["healthbuk_is_facility_user"])
+			self.assertIsNone(bootinfo["healthbuk_dashboard_route"])
+
 	def test_platform_admin_boot_fills_missing_default_company_for_dashboard_filters(self):
 		superadmin = self._make_user(
 			"_hb_dashboard_boot_super@example.com",
@@ -1992,7 +2189,7 @@ class TestHealthBukTenancy(IntegrationTestCase):
 						"Gammax Integration Facility", "GIFX"
 					)
 			self.assertIn(
-				"Could not set up the HealthBuk integration account",
+				"Could not set up the CashBuk integration account",
 				str(raised.exception),
 			)
 			self.assertFalse(

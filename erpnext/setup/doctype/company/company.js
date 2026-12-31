@@ -45,6 +45,7 @@ frappe.ui.form.on("Company", {
 			frm.set_df_property("facility_admin_email", "read_only", 1);
 			frm.set_df_property("facility_admin_password", "read_only", 1);
 		}
+		erpnext.company.apply_facility_user_limit_permissions(frm);
 		erpnext.company.apply_healthbuk_integration_permissions(frm);
 		if (frm.doc.__islocal) {
 			frm.set_value("reporting_currency", "");
@@ -226,7 +227,19 @@ frappe.ui.form.on("Company", {
 		}
 
 		erpnext.company.setup_healthbuk_integration(frm);
+		erpnext.company.apply_facility_user_limit_permissions(frm);
 		erpnext.company.set_chart_of_accounts_options(frm);
+	},
+
+	enable_user_limit: function (frm) {
+		if (frm.doc.enable_user_limit) {
+			if (!frm.doc.max_users || frm.doc.max_users < 1) {
+				frm.set_value("max_users", 1);
+			}
+		} else {
+			frm.set_value("max_users", 0);
+		}
+		erpnext.company.apply_facility_user_limit_permissions(frm);
 	},
 
 	integration_enabled: function (frm) {
@@ -313,6 +326,21 @@ erpnext.company.healthbuk_integration_fields = [
 
 erpnext.company.can_manage_healthbuk_integration = function () {
 	return !(frappe.boot && frappe.boot.healthbuk_can_manage_modules === false);
+};
+
+erpnext.company.apply_facility_user_limit_permissions = function (frm) {
+	const canManage = erpnext.company.can_manage_healthbuk_integration();
+	frm.toggle_display("is_platform_facility", false);
+	if (!canManage) {
+		frm.toggle_display(
+			["section_break_user_limit", "enable_user_limit", "max_users"],
+			false
+		);
+		return;
+	}
+	frm.toggle_display(["section_break_user_limit", "enable_user_limit", "max_users"], true);
+	frm.set_df_property("enable_user_limit", "read_only", 0);
+	frm.set_df_property("max_users", "read_only", frm.doc.enable_user_limit ? 0 : 1);
 };
 
 erpnext.company.apply_healthbuk_integration_permissions = function (frm) {
@@ -415,6 +443,7 @@ erpnext.company.setup_healthbuk_integration = function (frm) {
 		return;
 	}
 
+	erpnext.company.ensure_healthbuk_integration_action_styles();
 	const field = frm.fields_dict.integration_enabled;
 	const $controlWrapper = field.$wrapper.find(".control-input-wrapper");
 	let $group = $controlWrapper.find(".healthbuk-integration-radio");
@@ -422,13 +451,11 @@ erpnext.company.setup_healthbuk_integration = function (frm) {
 		const groupName =
 			"healthbuk-integration-enabled-" +
 			String(frm.doc.name || "new").replace(/[^a-zA-Z0-9_-]/g, "_");
-		$group = $(
-			'<div class="healthbuk-integration-radio d-flex align-items-center" style="gap: 16px; min-height: 28px;"></div>'
-		);
+		$group = $('<div class="healthbuk-integration-radio"></div>');
 		["No", "Yes"].forEach((value) => {
 			const id = `${groupName}-${value.toLowerCase()}`;
 			const $label = $(
-				`<label class="radio-inline" for="${id}" style="margin: 0; font-weight: normal;"><input type="radio" id="${id}" name="${groupName}" value="${value}"> <span>${__(
+				`<label class="radio-inline" for="${id}"><input type="radio" id="${id}" name="${groupName}" value="${value}"><span>${__(
 					value
 				)}</span></label>`
 			);
@@ -485,6 +512,30 @@ erpnext.company.ensure_healthbuk_integration_action_styles = function () {
 		.healthbuk-has-actions .control-value { padding-right: 38px !important; }
 		.healthbuk-has-two-actions .control-input input,
 		.healthbuk-has-two-actions .control-value { padding-right: 66px !important; }
+		.healthbuk-integration-radio {
+			display: flex;
+			align-items: center;
+			gap: 24px;
+			min-height: 28px;
+			margin-top: 4px;
+		}
+		.healthbuk-integration-radio label.radio-inline {
+			display: inline-flex;
+			align-items: center;
+			gap: 8px;
+			margin: 0;
+			padding: 0;
+			font-weight: 400;
+			line-height: 1.4;
+			cursor: pointer;
+		}
+		.healthbuk-integration-radio input[type="radio"] {
+			flex: 0 0 auto;
+			width: 16px;
+			height: 16px;
+			margin: 0;
+			accent-color: var(--primary, #7e57c2);
+		}
 	</style>`).appendTo("head");
 };
 
@@ -591,7 +642,7 @@ erpnext.company.setup_healthbuk_integration_actions = function (frm) {
 			<p class="healthbuk-integration-note text-muted small" style="margin-top: 6px;">
 				${frappe.utils.escape_html(
 					__(
-						"Use these details to connect HealthBuk apps to this facility. Only the HealthBuk superadmin can change them."
+						"Use these details to connect CashBuk apps to this facility. Only the CashBuk superadmin can change them."
 					)
 				)}
 			</p>

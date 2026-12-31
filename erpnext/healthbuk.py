@@ -1,9 +1,9 @@
-"""HealthBuk deployment-mode helpers.
+"""CashBuk deployment-mode helpers.
 
-HealthBuk ERP runs in two modes from one codebase:
+CashBuk runs in two modes from one codebase:
 
 ``cloud``
-	The shared HealthBuk platform.  A superadmin manages many facilities
+	The shared CashBuk platform.  A superadmin manages many facilities
 	(ERPNext Companies) from one site.
 
 ``self_hosted``
@@ -67,7 +67,7 @@ def validate_single_facility(doc):
 	if existing:
 		frappe.throw(
 			_(
-				"This is a single-tenant HealthBuk installation. Only one Facility can be created."
+				"This is a single-tenant CashBuk installation. Only one Facility can be created."
 			),
 			frappe.PermissionError,
 			title=_("Single-Tenant Installation"),

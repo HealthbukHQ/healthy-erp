@@ -126,7 +126,7 @@ Minimum requirements:
 - Open a PR targeting `main` with the `pr-push` skill.
 - Include upstream range, resolved conflicts, DocType/menu classifications, migrations, and tests in the PR body.
 
-Do not merge the PR into `main` automatically.
+Do not merge the PR into `main` automatically. After merge to `main`, production deploy runs via GitHub Actions (`.github/workflows/deploy-aws.yml` → `deployment/native/deploy.sh` on the native server); for manual/server-side deploy use `bash deployment/native/deploy.sh main` as `frappe`.
 
 ## Stop conditions
 

@@ -18,6 +18,7 @@ from collections.abc import Mapping
 
 import frappe
 from frappe import _
+from frappe.utils import flt, nowdate
 
 from erpnext.healthbuk_integration import is_integration_user
 from erpnext.healthbuk_erp_setup import (
@@ -100,7 +101,7 @@ def _extract_payload(data=None, kwargs: Mapping | None = None) -> dict:
 def _validate_doctype(doctype: str):
 	if doctype not in ALLOWED_DOCTYPES:
 		frappe.throw(
-			_("Unsupported document type for HealthBuk ERP sync: {0}").format(doctype),
+			_("Unsupported document type for CashBuk sync: {0}").format(doctype),
 			frappe.ValidationError,
 		)
 
@@ -634,3 +635,597 @@ def get_lookups(company: str | None = None):
 		),
 		**accounts,
 	}
+
+
+# ---------------------------------------------------------------------------
+# Bill edit / reversal events (HealthManager -> ERP)
+# ---------------------------------------------------------------------------
+
+METHOD_LABELS = {
+	"pcash": "Cash",
+	"card": "Bank",
+	"momo": "Mobile Money",
+	"cheque": "Cheque",
+}
+
+
+def _event_id(payload: dict) -> str:
+	event_id = str(payload.get("event_id") or "").strip()
+	if event_id:
+		return event_id
+	original = str(payload.get("original_uniqueid") or payload.get("integration_id") or "event").strip()
+	revision = str(payload.get("revision") or "1").strip()
+	event_type = str(payload.get("event_type") or "event").strip()
+	return f"{event_type}:{original}:{revision}"
+
+
+def _event_doc_id(event_id: str, kind: str, suffix: str = "") -> str:
+	# Keep deterministic IDs stable across retries and short enough for Data fields.
+	base = f"evt:{event_id}:{kind}"
+	if suffix:
+		base = f"{base}:{suffix}"
+	return base[:140]
+
+
+def _method_map(raw) -> dict[str, float]:
+	methods = {"pcash": 0.0, "card": 0.0, "momo": 0.0, "cheque": 0.0}
+	if isinstance(raw, str):
+		raw = _parse_json_maybe(raw)
+	if not isinstance(raw, Mapping):
+		return methods
+	for key in methods:
+		methods[key] = flt(raw.get(key))
+	return methods
+
+
+def _methods_total(methods: Mapping[str, float]) -> float:
+	return flt(sum(flt(methods.get(k)) for k in ("pcash", "card", "momo", "cheque")))
+
+
+def _event_posting_date(payload: dict) -> str:
+	for key in ("date", "bill_date", "occurred_at", "edited_at"):
+		value = payload.get(key)
+		if not value:
+			continue
+		text = str(value).strip()
+		if not text:
+			continue
+		# Accept YYYY-MM-DD or datetime strings.
+		return text[:10]
+	return frappe.utils.nowdate()
+
+
+def _resolve_original_invoice(payload: dict, company: str, is_refund: bool):
+	original_id = str(payload.get("original_uniqueid") or payload.get("integration_id") or "").strip()
+	if not original_id:
+		frappe.throw(_("Bill event is missing original_uniqueid."), frappe.ValidationError)
+	doctype = "Purchase Invoice" if is_refund else "Sales Invoice"
+	name = _find_by_integration_id(doctype, original_id, company)
+	if not name:
+		frappe.throw(
+			_("{0} for original bill {1} was not found in facility {2}.")
+			.format(doctype, original_id, company),
+			frappe.DoesNotExistError,
+		)
+	doc = frappe.get_doc(doctype, name)
+	if doc.docstatus != 1:
+		frappe.throw(
+			_("{0} {1} must be submitted before an edit/reversal can be applied.").format(doctype, name),
+			frappe.ValidationError,
+		)
+	return doc, original_id
+
+
+def _original_item_row(invoice_doc):
+	items = invoice_doc.get("items") or []
+	if not items:
+		frappe.throw(
+			_("Original invoice {0} has no items; cannot create adjustment.").format(invoice_doc.name),
+			frappe.ValidationError,
+		)
+	return items[0]
+
+
+def _create_adjustment_sales_invoice(original, amount: float, payload: dict, event_id: str, suffix: str):
+	"""Create a positive delta Sales Invoice (no cancellation of original)."""
+	item = _original_item_row(original)
+	payload_date = _event_posting_date(payload)
+	doc = frappe.new_doc("Sales Invoice")
+	doc.update(
+		{
+			"company": original.company,
+			"customer": original.customer,
+			"posting_date": payload_date,
+			"due_date": payload_date,
+			"set_posting_time": 1,
+			"disable_rounded_total": 1,
+			"cost_center": original.get("cost_center") or item.get("cost_center"),
+			"integration_id": _event_doc_id(event_id, "sales-invoice", suffix),
+			"remarks": _("HealthBuk bill edit adjustment for {0} ({1})").format(
+				payload.get("original_uniqueid"), event_id
+			),
+			"currency": original.get("currency"),
+			"conversion_rate": original.get("conversion_rate") or 1,
+		}
+	)
+	row = {
+		"item_code": item.item_code,
+		"qty": 1,
+		"rate": flt(amount),
+		"uom": item.get("uom") or item.get("stock_uom"),
+		"income_account": item.get("income_account"),
+		"cost_center": item.get("cost_center") or original.get("cost_center"),
+		"description": item.get("description") or _("Bill edit adjustment"),
+	}
+	doc.append("items", row)
+	if is_integration_user(frappe.session.user):
+		doc.flags.ignore_permissions = True
+	doc.insert(ignore_permissions=is_integration_user(frappe.session.user))
+	doc.flags.ignore_permissions = is_integration_user(frappe.session.user)
+	doc.submit()
+	return doc
+
+
+def _create_return_sales_invoice(original, amount: float, payload: dict, event_id: str, suffix: str):
+	"""Create a Sales Invoice return (credit note) against the original."""
+	item = _original_item_row(original)
+	payload_date = _event_posting_date(payload)
+	doc = frappe.new_doc("Sales Invoice")
+	doc.update(
+		{
+			"company": original.company,
+			"customer": original.customer,
+			"posting_date": payload_date,
+			"due_date": payload_date,
+			"set_posting_time": 1,
+			"disable_rounded_total": 1,
+			"is_return": 1,
+			"return_against": original.name,
+			"cost_center": original.get("cost_center") or item.get("cost_center"),
+			"integration_id": _event_doc_id(event_id, "sales-invoice", suffix),
+			"remarks": _("HealthBuk bill reversal/adjustment for {0} ({1})").format(
+				payload.get("original_uniqueid"), event_id
+			),
+			"currency": original.get("currency"),
+			"conversion_rate": original.get("conversion_rate") or 1,
+			"update_outstanding_for_self": 0,
+		}
+	)
+	row = {
+		"item_code": item.item_code,
+		"qty": -1,
+		"rate": flt(amount),
+		"uom": item.get("uom") or item.get("stock_uom"),
+		"income_account": item.get("income_account"),
+		"cost_center": item.get("cost_center") or original.get("cost_center"),
+		"description": item.get("description") or _("Bill reversal adjustment"),
+	}
+	# link to original row when present for return validation clarity
+	if item.get("name"):
+		row["sales_invoice_item"] = item.name
+	doc.append("items", row)
+	if is_integration_user(frappe.session.user):
+		doc.flags.ignore_permissions = True
+	doc.insert(ignore_permissions=is_integration_user(frappe.session.user))
+	doc.flags.ignore_permissions = is_integration_user(frappe.session.user)
+	doc.submit()
+	return doc
+
+
+def _create_adjustment_purchase_invoice(original, amount: float, payload: dict, event_id: str, suffix: str):
+	item = _original_item_row(original)
+	payload_date = _event_posting_date(payload)
+	doc = frappe.new_doc("Purchase Invoice")
+	doc.update(
+		{
+			"company": original.company,
+			"supplier": original.supplier,
+			"posting_date": payload_date,
+			"bill_date": payload_date,
+			"due_date": payload_date,
+			"set_posting_time": 1,
+			"disable_rounded_total": 1,
+			"cost_center": original.get("cost_center") or item.get("cost_center"),
+			"integration_id": _event_doc_id(event_id, "purchase-invoice", suffix),
+			"bill_no": _event_doc_id(event_id, "bill", suffix),
+			"remarks": _("HealthBuk refund edit adjustment for {0} ({1})").format(
+				payload.get("original_uniqueid"), event_id
+			),
+			"currency": original.get("currency"),
+			"conversion_rate": original.get("conversion_rate") or 1,
+		}
+	)
+	row = {
+		"item_code": item.item_code,
+		"qty": 1,
+		"rate": flt(amount),
+		"uom": item.get("uom") or item.get("stock_uom"),
+		"expense_account": item.get("expense_account"),
+		"cost_center": item.get("cost_center") or original.get("cost_center"),
+		"description": item.get("description") or _("Refund edit adjustment"),
+	}
+	doc.append("items", row)
+	if is_integration_user(frappe.session.user):
+		doc.flags.ignore_permissions = True
+	doc.insert(ignore_permissions=is_integration_user(frappe.session.user))
+	doc.flags.ignore_permissions = is_integration_user(frappe.session.user)
+	doc.submit()
+	return doc
+
+
+def _create_return_purchase_invoice(original, amount: float, payload: dict, event_id: str, suffix: str):
+	item = _original_item_row(original)
+	payload_date = _event_posting_date(payload)
+	doc = frappe.new_doc("Purchase Invoice")
+	doc.update(
+		{
+			"company": original.company,
+			"supplier": original.supplier,
+			"posting_date": payload_date,
+			"bill_date": payload_date,
+			"due_date": payload_date,
+			"set_posting_time": 1,
+			"disable_rounded_total": 1,
+			"is_return": 1,
+			"return_against": original.name,
+			"cost_center": original.get("cost_center") or item.get("cost_center"),
+			"integration_id": _event_doc_id(event_id, "purchase-invoice", suffix),
+			"bill_no": _event_doc_id(event_id, "bill", suffix),
+			"remarks": _("HealthBuk refund reversal/adjustment for {0} ({1})").format(
+				payload.get("original_uniqueid"), event_id
+			),
+			"currency": original.get("currency"),
+			"conversion_rate": original.get("conversion_rate") or 1,
+			"update_outstanding_for_self": 0,
+		}
+	)
+	row = {
+		"item_code": item.item_code,
+		"qty": -1,
+		"rate": flt(amount),
+		"uom": item.get("uom") or item.get("stock_uom"),
+		"expense_account": item.get("expense_account"),
+		"cost_center": item.get("cost_center") or original.get("cost_center"),
+		"description": item.get("description") or _("Refund reversal adjustment"),
+	}
+	if item.get("name"):
+		row["purchase_invoice_item"] = item.name
+	doc.append("items", row)
+	if is_integration_user(frappe.session.user):
+		doc.flags.ignore_permissions = True
+	doc.insert(ignore_permissions=is_integration_user(frappe.session.user))
+	doc.flags.ignore_permissions = is_integration_user(frappe.session.user)
+	doc.submit()
+	return doc
+
+
+def _submit_doc(doc):
+	if is_integration_user(frappe.session.user):
+		doc.flags.ignore_permissions = True
+	if doc.docstatus == 0:
+		doc.submit()
+	return doc
+
+
+def _insert_doc(doc):
+	if is_integration_user(frappe.session.user):
+		doc.flags.ignore_permissions = True
+	doc.insert(ignore_permissions=is_integration_user(frappe.session.user))
+	return doc
+
+
+def _create_payment_adjustment(
+	*,
+	company: str,
+	posting_date: str,
+	mode_of_payment: str,
+	amount: float,
+	integration_id: str,
+	remarks: str,
+	payment_type: str,
+	party_type: str,
+	party: str,
+	reference_doctype: str | None = None,
+	reference_name: str | None = None,
+	cost_center: str | None = None,
+):
+	amount = flt(amount)
+	if amount <= 0:
+		return None, False
+
+	existing_name = _find_by_integration_id("Payment Entry", integration_id, company)
+	if existing_name:
+		doc = frappe.get_doc("Payment Entry", existing_name)
+		if doc.docstatus == 0:
+			_submit_doc(doc)
+		return doc, True
+
+	payload = {
+		"doctype": "Payment Entry",
+		"company": company,
+		"payment_type": payment_type,
+		"party_type": party_type,
+		"party": party,
+		"mode_of_payment": MODE_LABELS.get(mode_of_payment, mode_of_payment),
+		"posting_date": posting_date,
+		"reference_date": posting_date,
+		"reference_no": reference_name or integration_id,
+		"paid_amount": amount,
+		"received_amount": amount,
+		"integration_id": integration_id,
+		"remarks": remarks,
+	}
+	if cost_center:
+		payload["cost_center"] = cost_center
+	if reference_doctype and reference_name:
+		# Negative outstanding (return/debit/credit note) expects negative allocated amount.
+		outstanding = flt(
+			frappe.db.get_value(reference_doctype, reference_name, "outstanding_amount"), 2
+		)
+		allocated = -amount if outstanding < 0 else amount
+		payload["references"] = [
+			{
+				"reference_doctype": reference_doctype,
+				"reference_name": reference_name,
+				"allocated_amount": allocated,
+			}
+		]
+
+	# Use the normal creator so account defaults/mode accounts are resolved.
+	result = _create_document("Payment Entry", payload, submit=True, company=company)
+	doc = frappe.get_doc("Payment Entry", result["name"])
+	return doc, bool(result.get("existed"))
+
+
+def _apply_revenue_event(original_invoice, payload: dict, company: str, event_id: str, *, is_reversal: bool):
+	posting_date = _event_posting_date(payload)
+	old_methods = _method_map(payload.get("old_methods") or payload.get("posted_methods"))
+	new_methods = _method_map(payload.get("new_methods"))
+	if is_reversal:
+		new_methods = {k: 0.0 for k in old_methods}
+
+	old_total = flt(payload.get("old_total") or payload.get("posted_total") or _methods_total(old_methods))
+	new_total = flt(payload.get("new_total") or _methods_total(new_methods))
+	delta_total = flt(new_total - old_total)
+
+	created = []
+	existed = []
+
+	# Invoice adjustment first so payment references can target it.
+	adjust_invoice = None
+	return_invoice = None
+	if delta_total > 0:
+		integration_id = _event_doc_id(event_id, "sales-invoice", "increase")
+		existing_name = _find_by_integration_id("Sales Invoice", integration_id, company)
+		if existing_name:
+			adjust_invoice = frappe.get_doc("Sales Invoice", existing_name)
+			existed.append(("Sales Invoice", adjust_invoice.name))
+		else:
+			adjust_invoice = _create_adjustment_sales_invoice(original_invoice, delta_total, payload, event_id, "increase")
+			created.append(("Sales Invoice", adjust_invoice.name))
+	elif delta_total < 0:
+		integration_id = _event_doc_id(event_id, "sales-invoice", "decrease")
+		existing_name = _find_by_integration_id("Sales Invoice", integration_id, company)
+		if existing_name:
+			return_invoice = frappe.get_doc("Sales Invoice", existing_name)
+			existed.append(("Sales Invoice", return_invoice.name))
+		else:
+			return_invoice = _create_return_sales_invoice(original_invoice, abs(delta_total), payload, event_id, "decrease")
+			created.append(("Sales Invoice", return_invoice.name))
+
+	# For full reversal with no delta_total provided but methods present, ensure full return exists.
+	if is_reversal and flt(old_total) > 0 and not return_invoice and delta_total == 0:
+		integration_id = _event_doc_id(event_id, "sales-invoice", "reversal")
+		existing_name = _find_by_integration_id("Sales Invoice", integration_id, company)
+		if existing_name:
+			return_invoice = frappe.get_doc("Sales Invoice", existing_name)
+			existed.append(("Sales Invoice", return_invoice.name))
+		else:
+			return_invoice = _create_return_sales_invoice(original_invoice, abs(old_total), payload, event_id, "reversal")
+			created.append(("Sales Invoice", return_invoice.name))
+
+	party = original_invoice.customer
+	remarks_base = _("HealthBuk {0} for {1} ({2})").format(
+		"reversal" if is_reversal else "edit", payload.get("original_uniqueid"), event_id
+	)
+
+	for method_key in ("pcash", "card", "momo", "cheque"):
+		diff = flt(new_methods.get(method_key)) - flt(old_methods.get(method_key))
+		if abs(diff) < 0.0001:
+			continue
+		mode = METHOD_LABELS[method_key]
+		if diff > 0:
+			ref_doctype = ref_name = None
+			if adjust_invoice:
+				ref_doctype, ref_name = "Sales Invoice", adjust_invoice.name
+			payment, was_existing = _create_payment_adjustment(
+				company=company,
+				posting_date=posting_date,
+				mode_of_payment=mode,
+				amount=abs(diff),
+				integration_id=_event_doc_id(event_id, "payment", f"{method_key}-receive"),
+				remarks=remarks_base,
+				payment_type="Receive",
+				party_type="Customer",
+				party=party,
+				reference_doctype=ref_doctype,
+				reference_name=ref_name,
+				cost_center=original_invoice.get("cost_center"),
+			)
+		else:
+			ref_doctype = ref_name = None
+			if return_invoice:
+				ref_doctype, ref_name = "Sales Invoice", return_invoice.name
+			payment, was_existing = _create_payment_adjustment(
+				company=company,
+				posting_date=posting_date,
+				mode_of_payment=mode,
+				amount=abs(diff),
+				integration_id=_event_doc_id(event_id, "payment", f"{method_key}-pay"),
+				remarks=remarks_base,
+				payment_type="Pay",
+				party_type="Customer",
+				party=party,
+				reference_doctype=ref_doctype,
+				reference_name=ref_name,
+				cost_center=original_invoice.get("cost_center"),
+			)
+		if payment:
+			(created if not was_existing else existed).append(("Payment Entry", payment.name))
+
+	# Full reversal: also ensure any original payment methods with no diff (shouldn't happen) are reversed.
+	if is_reversal:
+		# When new_methods are zero, diffs already covered all old methods.
+		pass
+
+	return {"created": created, "existed": existed, "delta_total": delta_total}
+
+
+def _apply_refund_event(original_invoice, payload: dict, company: str, event_id: str, *, is_reversal: bool):
+	posting_date = _event_posting_date(payload)
+	old_methods = _method_map(payload.get("old_methods") or payload.get("posted_methods"))
+	new_methods = _method_map(payload.get("new_methods"))
+	if is_reversal:
+		new_methods = {k: 0.0 for k in old_methods}
+
+	old_total = flt(payload.get("old_total") or payload.get("posted_total") or _methods_total(old_methods))
+	new_total = flt(payload.get("new_total") or _methods_total(new_methods))
+	delta_total = flt(new_total - old_total)
+
+	created = []
+	existed = []
+
+	adjust_invoice = None
+	return_invoice = None
+	if delta_total > 0:
+		integration_id = _event_doc_id(event_id, "purchase-invoice", "increase")
+		existing_name = _find_by_integration_id("Purchase Invoice", integration_id, company)
+		if existing_name:
+			adjust_invoice = frappe.get_doc("Purchase Invoice", existing_name)
+			existed.append(("Purchase Invoice", adjust_invoice.name))
+		else:
+			adjust_invoice = _create_adjustment_purchase_invoice(original_invoice, delta_total, payload, event_id, "increase")
+			created.append(("Purchase Invoice", adjust_invoice.name))
+	elif delta_total < 0:
+		integration_id = _event_doc_id(event_id, "purchase-invoice", "decrease")
+		existing_name = _find_by_integration_id("Purchase Invoice", integration_id, company)
+		if existing_name:
+			return_invoice = frappe.get_doc("Purchase Invoice", existing_name)
+			existed.append(("Purchase Invoice", return_invoice.name))
+		else:
+			return_invoice = _create_return_purchase_invoice(original_invoice, abs(delta_total), payload, event_id, "decrease")
+			created.append(("Purchase Invoice", return_invoice.name))
+
+	if is_reversal and flt(old_total) > 0 and not return_invoice and delta_total == 0:
+		integration_id = _event_doc_id(event_id, "purchase-invoice", "reversal")
+		existing_name = _find_by_integration_id("Purchase Invoice", integration_id, company)
+		if existing_name:
+			return_invoice = frappe.get_doc("Purchase Invoice", existing_name)
+			existed.append(("Purchase Invoice", return_invoice.name))
+		else:
+			return_invoice = _create_return_purchase_invoice(original_invoice, abs(old_total), payload, event_id, "reversal")
+			created.append(("Purchase Invoice", return_invoice.name))
+
+	party = original_invoice.supplier
+	remarks_base = _("HealthBuk refund {0} for {1} ({2})").format(
+		"reversal" if is_reversal else "edit", payload.get("original_uniqueid"), event_id
+	)
+
+	for method_key in ("pcash", "card", "momo", "cheque"):
+		diff = flt(new_methods.get(method_key)) - flt(old_methods.get(method_key))
+		if abs(diff) < 0.0001:
+			continue
+		mode = METHOD_LABELS[method_key]
+		if diff > 0:
+			# More refund paid out to supplier -> Pay supplier.
+			ref_doctype = ref_name = None
+			if adjust_invoice:
+				ref_doctype, ref_name = "Purchase Invoice", adjust_invoice.name
+			payment, was_existing = _create_payment_adjustment(
+				company=company,
+				posting_date=posting_date,
+				mode_of_payment=mode,
+				amount=abs(diff),
+				integration_id=_event_doc_id(event_id, "payment", f"{method_key}-pay"),
+				remarks=remarks_base,
+				payment_type="Pay",
+				party_type="Supplier",
+				party=party,
+				reference_doctype=ref_doctype,
+				reference_name=ref_name,
+				cost_center=original_invoice.get("cost_center"),
+			)
+		else:
+			# Refund decreased/reversed -> Receive back from supplier / reverse payment.
+			ref_doctype = ref_name = None
+			if return_invoice:
+				ref_doctype, ref_name = "Purchase Invoice", return_invoice.name
+			payment, was_existing = _create_payment_adjustment(
+				company=company,
+				posting_date=posting_date,
+				mode_of_payment=mode,
+				amount=abs(diff),
+				integration_id=_event_doc_id(event_id, "payment", f"{method_key}-receive"),
+				remarks=remarks_base,
+				payment_type="Receive",
+				party_type="Supplier",
+				party=party,
+				reference_doctype=ref_doctype,
+				reference_name=ref_name,
+				cost_center=original_invoice.get("cost_center"),
+			)
+		if payment:
+			(created if not was_existing else existed).append(("Payment Entry", payment.name))
+
+	return {"created": created, "existed": existed, "delta_total": delta_total}
+
+
+def _apply_bill_event(payload: dict, company: str | None, *, is_reversal: bool):
+	payload = dict(payload or {})
+	resolved_company = _resolve_company(company)
+	_maybe_ensure_facility_setup(resolved_company)
+	event_id = _event_id(payload)
+	bill_table = str(payload.get("bill_table") or "").strip().lower()
+	is_refund = bill_table == "refund"
+	doctype = "Purchase Invoice" if is_refund else "Sales Invoice"
+	_check_facility_doctype(doctype, resolved_company)
+	if not _can_write(doctype) or not _can_write("Payment Entry"):
+		frappe.throw(_("You do not have permission to apply HealthBuk bill events."), frappe.PermissionError)
+
+	original_invoice, original_id = _resolve_original_invoice(payload, resolved_company, is_refund)
+	if is_refund:
+		result = _apply_refund_event(original_invoice, payload, resolved_company, event_id, is_reversal=is_reversal)
+	else:
+		result = _apply_revenue_event(original_invoice, payload, resolved_company, event_id, is_reversal=is_reversal)
+
+	return {
+		"status": "success",
+		"event_id": event_id,
+		"event_type": "reversal" if is_reversal else "edit",
+		"original_uniqueid": original_id,
+		"original_invoice": original_invoice.name,
+		"company": resolved_company,
+		"delta_total": result.get("delta_total"),
+		"created": [{"doctype": dt, "name": name} for dt, name in result.get("created", [])],
+		"existed": [{"doctype": dt, "name": name} for dt, name in result.get("existed", [])],
+		"existed_count": len(result.get("existed", [])),
+		"created_count": len(result.get("created", [])),
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def apply_bill_edit(data: dict | str | None = None, company: str | None = None, **kwargs):
+	payload = _extract_payload(data, kwargs)
+	result = _apply_bill_event(payload, company, is_reversal=False)
+	# Compatibility for HealthManager tests/clients expecting existed flag.
+	result["existed"] = result.get("existed_count", 0) > 0 and result.get("created_count", 0) == 0
+	return result
+
+
+@frappe.whitelist(methods=["POST"])
+def apply_bill_reversal(data: dict | str | None = None, company: str | None = None, **kwargs):
+	payload = _extract_payload(data, kwargs)
+	result = _apply_bill_event(payload, company, is_reversal=True)
+	result["existed"] = result.get("existed_count", 0) > 0 and result.get("created_count", 0) == 0
+	return result
+

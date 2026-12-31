@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""HealthBuk facility tenant isolation, roles and module enforcement.
+"""CashBuk facility tenant isolation, roles and module enforcement.
 
 A tenant is a Facility (``Company``).  Every operational record belongs to a
 facility through its own ``company`` field, a link path, a
@@ -11,7 +11,7 @@ The rules are enforced on the server:
 
 * non-platform users only see the facilities they have a ``Company`` User
   Permission for (fail closed when they have none);
-* the HealthBuk operator facility is hidden from every non-platform user;
+* the CashBuk operator facility is hidden from every non-platform user;
 * DocTypes missing from :mod:`erpnext.healthbuk_doctype_registry` are denied;
 * a facility's enabled modules gate DocTypes and the module workspaces;
 * shared platform setup records are read-only for facilities;
@@ -22,10 +22,12 @@ The rules are enforced on the server:
 from __future__ import annotations
 
 import json
+import re
 from urllib.parse import unquote
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 from erpnext.healthbuk_doctype_registry import (
 	FACILITY_CHILD_SCOPED_SETUP_DOCTYPES,
@@ -250,7 +252,7 @@ def get_allowed_companies(user: str | None = None) -> set[str] | None:
 	"""Companies the user may access.
 
 	Returns ``None`` for platform administrators (unrestricted).  For every
-	other user it returns a set, possibly empty (fail closed).  The HealthBuk
+	other user it returns a set, possibly empty (fail closed).  The CashBuk
 	operator facility is never returned for a non-platform user.
 	"""
 	if not user:
@@ -1343,6 +1345,105 @@ def validate_facility_admin_fields(doc, method=None):
 		doc.flags.healthbuk_facility_admin_password = password
 
 
+def validate_facility_user_limit_fields(doc):
+	if doc.doctype != "Company":
+		return
+	enabled = bool(cint(doc.get("enable_user_limit")))
+	doc.set("enable_user_limit", 1 if enabled else 0)
+	if not enabled:
+		doc.set("max_users", 0)
+		return
+	doc.set("max_users", max(1, cint(doc.get("max_users"))))
+
+
+def _facility_default_account_users(company: str) -> set[str]:
+	info = frappe.db.get_value(
+		"Company", company, ["facility_admin_email", "integration_user"], as_dict=True
+	)
+	if not info:
+		return set()
+	excluded = set()
+	admin_email = (info.get("facility_admin_email") or "").strip().lower()
+	if admin_email:
+		admin_user = frappe.db.get_value("User", {"email": admin_email}, "name")
+		if admin_user:
+			excluded.add(admin_user)
+	if info.get("integration_user"):
+		excluded.add(info.get("integration_user"))
+	return excluded
+
+
+def _count_facility_users(company: str, exclude_user: str | None = None) -> int:
+	rows = frappe.get_all(
+		"User Permission",
+		filters={"allow": "Company", "for_value": company},
+		fields=["user", "applicable_for"],
+		ignore_permissions=True,
+	)
+	users = {
+		row.user
+		for row in rows
+		if row.user
+		and (not row.applicable_for or row.applicable_for in ("Company", "User Permission"))
+	}
+	users -= _facility_default_account_users(company)
+	users.discard("Administrator")
+	users.discard("Guest")
+	if exclude_user:
+		users.discard(exclude_user)
+	if not users:
+		return 0
+	user_rows = frappe.get_all(
+		"User",
+		filters={"name": ("in", sorted(users)), "enabled": 1},
+		fields=["name", "user_type"],
+		ignore_permissions=True,
+	)
+	users = {row.name for row in user_rows if row.user_type != "Website User"}
+	if not users:
+		return 0
+	platform_roles = frappe.get_all(
+		"Has Role",
+		filters={
+			"parent": ("in", sorted(users)),
+			"parenttype": "User",
+			"role": ("in", [SUPERADMIN_ROLE, "System Manager"]),
+		},
+		pluck="parent",
+		ignore_permissions=True,
+	)
+	return len(users - set(platform_roles))
+
+
+def _enforce_facility_user_limit(doc, companies: set[str]):
+	enabled = doc.get("enabled")
+	if enabled is None:
+		enabled = 1
+	if not cint(enabled):
+		return
+	if not doc.is_new():
+		previous = doc.get_doc_before_save()
+		if previous and previous.get("enabled"):
+			return
+	exclude_user = None if doc.is_new() else doc.name
+	for company in sorted(companies):
+		info = frappe.db.get_value(
+			"Company", company, ["enable_user_limit", "max_users"], as_dict=True
+		)
+		if not info or not cint(info.get("enable_user_limit")):
+			continue
+		max_users = max(1, cint(info.get("max_users")))
+		current = _count_facility_users(company, exclude_user=exclude_user)
+		if current >= max_users:
+			frappe.throw(
+				_(
+					"User limit reached for {0}. This facility can add at most {1} user(s) "
+					"in addition to its setup accounts."
+				).format(frappe.bold(company), max_users),
+				frappe.ValidationError,
+			)
+
+
 def copy_platform_designations(company: str):
 	"""Seed a facility with copies of the platform's default Designations."""
 	if not company or frappe.db.exists("Designation", {"company": company}):
@@ -1571,7 +1672,7 @@ def assign_facility_admin(doc, method=None):
 		return
 	if not is_platform_admin(frappe.session.user):
 		frappe.throw(
-			_("Only the HealthBuk superadmin can assign a Facility Admin."),
+			_("Only the CashBuk superadmin can assign a Facility Admin."),
 			frappe.PermissionError,
 		)
 
@@ -1683,7 +1784,7 @@ def _validate_child_scoped_setup_doc(doc, allowed: set[str], user: str):
 		previous_companies = _doc_child_companies(previous) if previous else set()
 		if previous and not previous_companies:
 			frappe.throw(
-				_("Platform setup records are managed by the HealthBuk superadmin."),
+				_("Platform setup records are managed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		if previous and not previous_companies.issubset(allowed):
@@ -1698,6 +1799,7 @@ def validate_document_policy(doc, method=None):
 		return
 	if doc.doctype == "Company":
 		validate_facility_admin_fields(doc)
+		validate_facility_user_limit_fields(doc)
 	user = frappe.session.user
 	if is_platform_admin(user):
 		return
@@ -1714,7 +1816,7 @@ def validate_document_policy(doc, method=None):
 		if doc.flags.ignore_permissions:
 			return
 		frappe.throw(
-			_("This system record is managed by the HealthBuk superadmin."),
+			_("This system record is managed by the CashBuk superadmin."),
 			frappe.PermissionError,
 		)
 	allowed = get_allowed_companies(user) or set()
@@ -1726,7 +1828,7 @@ def validate_document_policy(doc, method=None):
 			frappe.throw(_("This module is disabled for your facility."), frappe.PermissionError)
 		if not is_facility_admin(user):
 			frappe.throw(
-				_("Only the HealthBuk superadmin or Facility Admin can manage templates."),
+				_("Only the CashBuk superadmin or Facility Admin can manage templates."),
 				frappe.PermissionError,
 			)
 		if doc.is_new():
@@ -1746,12 +1848,12 @@ def validate_document_policy(doc, method=None):
 					)
 				if previous.get("company") not in allowed:
 					frappe.throw(
-						_("Platform templates are managed by the HealthBuk superadmin."),
+						_("Platform templates are managed by the CashBuk superadmin."),
 						frappe.PermissionError,
 					)
 			elif doc.get("company") not in allowed:
 				frappe.throw(
-					_("Platform templates are managed by the HealthBuk superadmin."),
+					_("Platform templates are managed by the CashBuk superadmin."),
 					frappe.PermissionError,
 				)
 		_validate_links(doc, allowed)
@@ -1804,7 +1906,7 @@ def validate_document_policy(doc, method=None):
 			return
 		if doc.doctype not in FACILITY_MANAGEABLE_SHARED_DOCTYPES:
 			frappe.throw(
-				_("Platform setup records are managed by the HealthBuk superadmin."),
+				_("Platform setup records are managed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		if not _supported_companies(doc.doctype, allowed):
@@ -1815,7 +1917,7 @@ def validate_document_policy(doc, method=None):
 		if doc.doctype == "Company":
 			if doc.is_new():
 				frappe.throw(
-					_("Only the HealthBuk superadmin can create a facility."), frappe.PermissionError
+					_("Only the CashBuk superadmin can create a facility."), frappe.PermissionError
 				)
 			if doc.name not in allowed:
 				frappe.throw(_("You do not have access to this facility."), frappe.PermissionError)
@@ -1827,6 +1929,8 @@ def validate_document_policy(doc, method=None):
 					"abbr",
 					"parent_company",
 					"is_group",
+					"enable_user_limit",
+					"max_users",
 					"facility_admin_name",
 					"facility_admin_email",
 					"facility_admin_password",
@@ -1834,7 +1938,7 @@ def validate_document_policy(doc, method=None):
 				for fieldname in protected:
 					if previous.get(fieldname) != doc.get(fieldname):
 						frappe.throw(
-							_("Only the HealthBuk superadmin can change {0} of a facility.").format(
+							_("Only the CashBuk superadmin can change {0} of a facility.").format(
 								_(fieldname.replace("_", " ").title())
 							),
 							frappe.PermissionError,
@@ -1882,7 +1986,7 @@ def validate_document_policy(doc, method=None):
 		_validate_facility_restricted_master(doc, allowed)
 		if not _can_write_restricted_master(doc, allowed):
 			frappe.throw(
-				_("This master is shared between facilities and can only be changed by the HealthBuk superadmin."),
+				_("This master is shared between facilities and can only be changed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		_validate_links(doc, allowed)
@@ -1940,19 +2044,19 @@ def _validate_facility_restricted_master(doc, allowed: set[str]):
 		# A shared (unrestricted) master is managed by the platform superadmin only.
 		if new_restricted or current_companies != prev_companies:
 			frappe.throw(
-				_("Only the HealthBuk superadmin can restrict or share a platform master."),
+				_("Only the CashBuk superadmin can restrict or share a platform master."),
 				frappe.PermissionError,
 			)
 		return
 	if prev_restricted:
 		if not new_restricted:
 			frappe.throw(
-				_("Only the HealthBuk superadmin can share a master with other facilities."),
+				_("Only the CashBuk superadmin can share a master with other facilities."),
 				frappe.PermissionError,
 			)
 		if current_companies != prev_companies:
 			frappe.throw(
-				_("Only the HealthBuk superadmin can change which facilities share a master."),
+				_("Only the CashBuk superadmin can change which facilities share a master."),
 				frappe.PermissionError,
 			)
 	return
@@ -2035,6 +2139,8 @@ def validate_user_policy(doc, method=None):
 		)
 	if not roles.intersection(FACILITY_ROLES):
 		doc.append("roles", {"role": FACILITY_USER_ROLE})
+	target_companies = allowed if doc.is_new() else (_get_user_company_permissions(doc.name) or allowed)
+	_enforce_facility_user_limit(doc, target_companies)
 	if doc.is_new():
 		doc.flags.healthbuk_assign_companies = sorted(allowed)
 
@@ -2129,7 +2235,7 @@ def after_setup_wizard(args=None):
 			frappe.flags.healthbuk_skip_policy = previous_skip
 			frappe.flags.healthbuk_skip_module_auth = previous_module_skip
 	except Exception:
-		frappe.log_error(title="HealthBuk setup wizard post-processing failed")
+		frappe.log_error(title="CashBuk setup wizard post-processing failed")
 
 	if not is_cloud():
 		return
@@ -2159,13 +2265,13 @@ def after_setup_wizard(args=None):
 			add_role(user, SUPERADMIN_ROLE)
 			add_role(user, "System Manager")
 	except Exception:
-		frappe.log_error(title="HealthBuk could not assign the superadmin role after setup")
+		frappe.log_error(title="CashBuk could not assign the superadmin role after setup")
 	clear_module_cache()
 	frappe.clear_cache()
 
 
 def on_session_creation():
-	"""Ensure the first cloud operator account becomes the HealthBuk superadmin."""
+	"""Ensure the first cloud operator account becomes the CashBuk superadmin."""
 	user = frappe.session.user
 	if not user or user in ("Guest", "Administrator"):
 		return
@@ -2192,7 +2298,7 @@ def on_session_creation():
 		if not has_superadmin:
 			_add_role_if_missing(user, SUPERADMIN_ROLE)
 	except Exception:
-		frappe.log_error(title="HealthBuk could not assign superadmin role")
+		frappe.log_error(title="CashBuk could not assign superadmin role")
 
 
 def _add_role_if_missing(user: str, role: str):
@@ -2259,7 +2365,7 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 		frappe.throw(_("Child tables are not accessible directly."), frappe.PermissionError)
 	if category == "platform":
 		frappe.throw(
-			_("This system record is managed by the HealthBuk superadmin."),
+			_("This system record is managed by the CashBuk superadmin."),
 			frappe.PermissionError,
 		)
 	if doctype == "Page" and name and not _page_allowed_for_user(name, user):
@@ -2276,7 +2382,7 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 				frappe.throw(_("You do not have access to this facility."), frappe.PermissionError)
 			if ptype in ("create", "delete"):
 				frappe.throw(
-					_("Only the HealthBuk superadmin can create or delete a facility."),
+					_("Only the CashBuk superadmin can create or delete a facility."),
 					frappe.PermissionError,
 				)
 			return
@@ -2300,7 +2406,7 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 		# Reads of shared setup are fine; write endpoints are refused here.
 		if ptype in WRITE_PTYPES and doctype not in FACILITY_MANAGEABLE_SHARED_DOCTYPES:
 			frappe.throw(
-				_("Platform setup records are managed by the HealthBuk superadmin."),
+				_("Platform setup records are managed by the CashBuk superadmin."),
 				frappe.PermissionError,
 			)
 		return
@@ -2614,6 +2720,98 @@ def before_request():
 # ---------------------------------------------------------------------------
 
 
+def _desk_route_slug(value: str | None) -> str:
+	return (value or "").strip().lower().replace(" ", "-")
+
+
+def _desk_shell_slug(value: str | None) -> str:
+	return re.sub(r"\s+", "-", (value or "").lower().replace("&", " and ").strip())
+
+
+def _in_desk_shell(path: str, shell: str | None) -> str:
+	if not shell or not path or not path.startswith("/desk/"):
+		return path
+	rest = path[len("/desk/") :]
+	match = re.search(r"[?#]", rest)
+	if match:
+		route, suffix = rest[: match.start()], rest[match.start() :]
+	else:
+		route, suffix = rest, ""
+	slug = _desk_shell_slug(shell)
+	if route == slug or route.startswith(slug + "/"):
+		return path
+	return f"/desk/{slug}/{route}{suffix}"
+
+
+def _desk_workspace_route(name: str, shell: str, bootinfo: dict) -> str:
+	pages = {
+		page.get("name"): page
+		for page in ((bootinfo.get("workspaces") or {}).get("pages") or [])
+		if isinstance(page, dict) and page.get("name")
+	}
+	page = pages.get(name)
+	title = (page or {}).get("title") or name
+	public = True if page is None else bool(page.get("public", 1))
+	path = f"/desk/{_desk_route_slug(name)}"
+	if not public:
+		path = f"/desk/private/{_desk_route_slug(title)}"
+	return _in_desk_shell(path, shell)
+
+
+def _desk_sidebar_item_route(item: dict, shell: str, bootinfo: dict) -> str | None:
+	if item.get("type") not in (None, "Link"):
+		return None
+	link_type = item.get("link_type")
+	link_to = item.get("link_to")
+	if link_type == "Workspace" and link_to:
+		return _desk_workspace_route(link_to, shell, bootinfo)
+	if link_type == "DocType" and link_to:
+		return _in_desk_shell(f"/desk/{_desk_route_slug(link_to)}", shell)
+	if link_type == "Page" and link_to:
+		return _in_desk_shell(f"/desk/{_desk_route_slug(link_to)}", shell)
+	if link_type == "Dashboard" and link_to:
+		return _in_desk_shell(f"/desk/dashboard-view/{_desk_route_slug(link_to)}", shell)
+	if link_type == "URL":
+		return item.get("url") or None
+	return None
+
+
+def _resolve_dashboard_route(bootinfo: dict) -> str | None:
+	sidebars = bootinfo.get("module_sidebars")
+	if not isinstance(sidebars, dict) or not sidebars:
+		return None
+	home_shell = bootinfo.get("home_shell")
+	if home_shell not in sidebars:
+		home_shell = next(iter(sidebars), None)
+	if not home_shell:
+		return None
+
+	default_workspace = ((bootinfo.get("user") or {}).get("default_workspace") or {}).get("name")
+	if default_workspace:
+		shell = None
+		if default_workspace in ((sidebars.get(home_shell) or {}).get("workspaces") or []):
+			shell = home_shell
+		else:
+			for name, entry in sidebars.items():
+				if isinstance(entry, dict) and default_workspace in (entry.get("workspaces") or []):
+					shell = name
+					break
+		if shell:
+			return _desk_workspace_route(default_workspace, shell, bootinfo)
+
+	for item in (sidebars.get(home_shell) or {}).get("items") or []:
+		if not isinstance(item, dict):
+			continue
+		route = _desk_sidebar_item_route(item, home_shell, bootinfo)
+		if route:
+			return route
+
+	for workspace in (sidebars.get(home_shell) or {}).get("workspaces") or []:
+		if workspace:
+			return _desk_workspace_route(workspace, home_shell, bootinfo)
+	return None
+
+
 def _filter_bootinfo(bootinfo=None, **kwargs):
 	bootinfo = bootinfo or kwargs.get("bootinfo")
 	if not bootinfo or not isinstance(bootinfo, dict):
@@ -2623,6 +2821,9 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 		bootinfo["healthbuk_can_manage_modules"] = can_manage_facility_modules(user)
 	except Exception:
 		bootinfo["healthbuk_can_manage_modules"] = False
+	is_facility_user = bool(user and user != "Guest" and not is_platform_admin(user))
+	bootinfo["healthbuk_is_facility_user"] = is_facility_user
+	bootinfo["healthbuk_dashboard_route"] = None
 	if not user or user == "Guest":
 		return
 	if is_platform_admin(user):
@@ -2883,19 +3084,12 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			elif module in SELECTABLE_MODULE_SET and module not in enabled_modules:
 				module_app.pop(module, None)
 
-	# Keep landing shells pointing at an existing shell. Facility Users land in
-	# their first enabled business module instead of Setup/Home.
+	# Keep landing shells pointing at an existing shell. Non-superadmins land on Home.
 	home_shell = bootinfo.get("home_shell")
 	if isinstance(sidebars, dict):
-		if not is_facility_admin(user):
-			business_shells = [
-				name
-				for name, shell_entry in sidebars.items()
-				if isinstance(shell_entry, dict)
-				and shell_entry.get("module") in SELECTABLE_MODULE_SET
-			]
-			if business_shells and home_shell not in business_shells:
-				bootinfo["home_shell"] = business_shells[0]
+		if not is_platform_admin(user) and "Home" in sidebars:
+			bootinfo["home_shell"] = "Home"
+			home_shell = "Home"
 		if home_shell and home_shell not in sidebars:
 			bootinfo["home_shell"] = next(iter(sidebars), "Home")
 	canonical = bootinfo.get("canonical_shell")
@@ -2906,6 +3100,8 @@ def _filter_bootinfo(bootinfo=None, **kwargs):
 			for key in list(mapping.keys()):
 				if mapping.get(key) not in sidebars:
 					mapping.pop(key, None)
+	if is_facility_user:
+		bootinfo["healthbuk_dashboard_route"] = _resolve_dashboard_route(bootinfo)
 
 
 def get_doctype_module_safe(doctype: str) -> str | None:

@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""HealthBuk facility integration accounts (API-key access for HealthBuk apps).
+"""CashBuk facility integration accounts (API-key access for CashBuk apps).
 
 Each facility can have one dedicated ERPNext ``User`` with API keys.  The public
 key and an encrypted copy of the secret are stored on the Company so a facility
@@ -50,7 +50,7 @@ def _require_integration_manager(message: str | None = None):
 		return
 	frappe.throw(
 		message
-		or _("Only the HealthBuk superadmin can manage facility integration settings."),
+		or _("Only the CashBuk superadmin can manage facility integration settings."),
 		frappe.PermissionError,
 	)
 
@@ -265,7 +265,7 @@ def _validate_company_integration_fields(doc, previous, can_manage: bool):
 			return
 		if not can_manage:
 			frappe.throw(
-				_("Only the HealthBuk superadmin can enable the integration account."),
+				_("Only the CashBuk superadmin can enable the integration account."),
 				frappe.PermissionError,
 			)
 		email = _normalize_email(doc.get("integration_email"))
@@ -304,7 +304,7 @@ def _validate_company_integration_fields(doc, previous, can_manage: bool):
 		if changed_fields:
 			frappe.throw(
 				_(
-					"Only the HealthBuk superadmin can change the facility integration settings ({0})."
+					"Only the CashBuk superadmin can change the facility integration settings ({0})."
 				).format(", ".join(changed_fields)),
 				frappe.PermissionError,
 			)
@@ -641,7 +641,7 @@ def create_or_enable_integration_user(company) -> str:
 			_delete_created_integration_user(created_user)
 		frappe.throw(
 			_(
-				"Could not set up the HealthBuk integration account for {0}: {1}"
+				"Could not set up the CashBuk integration account for {0}: {1}"
 			).format(company_name, exc),
 			frappe.ValidationError,
 		)
@@ -739,7 +739,7 @@ def rename_integration_user(company, old_email: str, new_email: str) -> str:
 def rotate_integration_credentials(company: str) -> dict:
 	"""Regenerate the integration user's API key and secret (superadmin only)."""
 	_require_integration_manager(
-		_("Only the HealthBuk superadmin can rotate integration credentials.")
+		_("Only the CashBuk superadmin can rotate integration credentials.")
 	)
 	company_name = _company_name(company)
 	if not frappe.db.exists("Company", company_name):
@@ -785,7 +785,7 @@ def rotate_integration_credentials(company: str) -> dict:
 def get_integration_credentials(company: str) -> dict:
 	"""Return the integration user, public key and decrypted secret copy.
 
-	Allowed for the HealthBuk superadmin or a Facility Admin of the same
+	Allowed for the CashBuk superadmin or a Facility Admin of the same
 	facility.  The plaintext secret is never part of the normal Company form.
 	"""
 	from frappe.utils.password import get_decrypted_password
@@ -847,6 +847,6 @@ def validate_integration_user_roles_on_save(doc, method=None):
 	validate_integration_user_roles(doc)
 	if not _is_integration_manager():
 		frappe.throw(
-			_("The integration user is managed by the HealthBuk superadmin."),
+			_("The integration user is managed by the CashBuk superadmin."),
 			frappe.PermissionError,
 		)
