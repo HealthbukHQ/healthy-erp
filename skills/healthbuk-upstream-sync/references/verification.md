@@ -1,6 +1,10 @@
 # Verification
 
-Adapt site name, container name, and branch paths to the environment. The current canonical Docker setup uses site `frontend` and container `frappe_docker-backend-1`, but verify before running.
+Adapt site name, bench path, and container name to the environment before running commands.
+
+- **Native/WSL bench (local setup):** bench `/path/to/frappe-bench`, site `frontend`, app source mounted at that bench's `apps/erpnext` (this repo). Run `bench` commands from the bench directory.
+- **Native production (Ubuntu/AWS):** bench `/opt/healthbuk/frappe-bench`, site `frontend`, run as `frappe` user; restart via `sudo supervisorctl restart all && sudo systemctl reload nginx` (or `deployment/native/deploy.sh`).
+- **Docker (legacy local):** site `frontend`, container `frappe_docker-backend-1`.
 
 ## Static checks
 
@@ -20,9 +24,12 @@ node --check <changed-js-files>
 The architecture classification invariant lives in the tenancy tests; run it explicitly:
 
 ```bash
-# Docker example
-docker exec frappe_docker-backend-1 bash -lc \
-  "cd /home/frappe/frappe-bench && bench --site frontend run-tests --module erpnext.tests.test_healthbuk_tenancy --test test_every_installed_doctype_is_classified"
+# Native / WSL
+cd /path/to/frappe-bench
+bench --site frontend run-tests --module erpnext.tests.test_healthbuk_tenancy --test test_every_installed_doctype_is_classified
+
+# Docker
+docker exec frappe_docker-backend-1 bash -lc "cd /home/frappe/frappe-bench && bench --site frontend run-tests --module erpnext.tests.test_healthbuk_tenancy --test test_every_installed_doctype_is_classified"
 ```
 
 ## Migrate and test
@@ -30,25 +37,31 @@ docker exec frappe_docker-backend-1 bash -lc \
 If schema, documents, hooks, fixtures, or patches changed:
 
 ```bash
-docker exec frappe_docker-backend-1 bash -lc \
-  "cd /home/frappe/frappe-bench && bench --site frontend migrate"
+# Native / WSL
+cd /path/to/frappe-bench
+bench --site frontend migrate
+
+# Docker
+docker exec frappe_docker-backend-1 bash -lc "cd /home/frappe/frappe-bench && bench --site frontend migrate"
 ```
 
 Core HealthBuk tests:
 
 ```bash
-docker exec frappe_docker-backend-1 bash -lc \
-  "cd /home/frappe/frappe-bench && bench --site frontend run-tests --module erpnext.tests.test_healthbuk_tenancy"
+# Native / WSL
+cd /path/to/frappe-bench
+bench --site frontend run-tests --module erpnext.tests.test_healthbuk_tenancy
+bench --site frontend run-tests --module erpnext.tests.test_healthbuk_deployment
 
-docker exec frappe_docker-backend-1 bash -lc \
-  "cd /home/frappe/frappe-bench && bench --site frontend run-tests --module erpnext.tests.test_healthbuk_deployment"
+# Docker
+docker exec frappe_docker-backend-1 bash -lc "cd /home/frappe/frappe-bench && bench --site frontend run-tests --module erpnext.tests.test_healthbuk_tenancy"
+docker exec frappe_docker-backend-1 bash -lc "cd /home/frappe/frappe-bench && bench --site frontend run-tests --module erpnext.tests.test_healthbuk_deployment"
 ```
 
 Targeted upstream tests for changed DocTypes/features:
 
 ```bash
-docker exec frappe_docker-backend-1 bash -lc \
-  "cd /home/frappe/frappe-bench && bench --site frontend run-tests --module <changed-test-module>"
+bench --site frontend run-tests --module <changed-test-module>
 ```
 
 Optional heavier checks:
@@ -62,8 +75,12 @@ Optional heavier checks:
 If bundled JS/CSS changed:
 
 ```bash
-docker exec frappe_docker-backend-1 bash -lc \
-  'export PATH=/home/frappe/.nvm/versions/node/v24.24.0/bin:$PATH; cd /home/frappe/frappe-bench && bench build --app erpnext'
+# Native / WSL
+cd /path/to/frappe-bench
+bench build --app erpnext
+
+# Docker
+docker exec frappe_docker-backend-1 bash -lc 'export PATH=/home/frappe/.nvm/versions/node/v24.24.0/bin:$PATH; cd /home/frappe/frappe-bench && bench build --app erpnext'
 ```
 
 Restore incidental lockfile changes if dependency versions did not intentionally change:
@@ -77,17 +94,21 @@ git checkout -- islands/yarn.lock
 Python hook/boot/server/permission changes require restarting backend and workers, plus clearing caches:
 
 ```bash
+# Native / WSL (bench running in tmux `bench`)
+cd /path/to/frappe-bench
+bench --site frontend clear-cache
+bench --site frontend execute frappe.cache.delete_key --args "['bootinfo']"
+tmux kill-session -t bench && tmux new-session -d -s bench -c /path/to/frappe-bench 'bench start'
+
+# Native production
+cd /opt/healthbuk/frappe-bench
+bench --site frontend clear-cache
+bench --site frontend execute frappe.cache.delete_key --args "['bootinfo']"
+sudo supervisorctl restart all && sudo systemctl reload nginx
+
+# Docker
 docker restart frappe_docker-backend-1 frappe_docker-queue-short-1 frappe_docker-queue-long-1 frappe_docker-scheduler-1
-
-docker exec frappe_docker-backend-1 bash -lc \
-  "cd /home/frappe/frappe-bench && bench --site frontend clear-cache"
-
-docker exec frappe_docker-backend-1 bash -lc \
-  "cd /home/frappe/frappe-bench && bench --site frontend console <<'PY'
-import frappe
-frappe.cache.delete_key('bootinfo')
-print('bootinfo cleared')
-PY"
+docker exec frappe_docker-backend-1 bash -lc "cd /home/frappe/frappe-bench && bench --site frontend clear-cache && bench --site frontend execute frappe.cache.delete_key --args \"['bootinfo']\""
 ```
 
 Hard-refresh browser after deployment (`Ctrl+Shift+R`).
