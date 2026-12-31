@@ -181,7 +181,7 @@ website_generators = ["BOM", "Sales Partner"]
 
 website_context = {
 	"favicon": "/assets/erpnext/images/cashbuk-favicon.png",
-	"splash_image": "/assets/erpnext/images/cashbuk-logo.png",
+	"splash_image": "/assets/erpnext/images/cashbuk-favicon.png",
 }
 
 # nosemgrep
