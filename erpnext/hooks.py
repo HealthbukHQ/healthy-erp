@@ -7,13 +7,13 @@ app_color = "#5b2c83"
 app_email = "hello@frappe.io"
 app_license = "GNU General Public License (v3)"
 source_link = "https://github.com/frappe/erpnext"
-app_logo_url = "/assets/erpnext/images/cashbuk-logo.png"
+app_logo_url = "/assets/erpnext/images/cashbuk-logo.png?v=cashbuk1"
 app_home = "/desk/home"
 
 add_to_apps_screen = [
 	{
 		"name": app_name,
-		"logo": "/assets/erpnext/images/cashbuk-logo.png",
+		"logo": "/assets/erpnext/images/cashbuk-logo.png?v=cashbuk1",
 		"title": app_title,
 		"route": app_home,
 		"setup_wizard_text": "Let's set up CashBuk for your facility.",
