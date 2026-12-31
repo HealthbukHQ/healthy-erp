@@ -180,7 +180,7 @@ calendars = ["Task", "Work Order", "Sales Order", "Holiday List", "ToDo"]
 website_generators = ["BOM", "Sales Partner"]
 
 website_context = {
-	"favicon": "/assets/erpnext/images/cashbuk-logo.png",
+	"favicon": "/assets/erpnext/images/cashbuk-favicon.png",
 	"splash_image": "/assets/erpnext/images/cashbuk-logo.png",
 }
 
