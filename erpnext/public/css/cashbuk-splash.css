@@ -9,6 +9,10 @@
 	}
 }
 
+.splash {
+	background-color: #fff;
+}
+
 .splash img {
 	animation: cashbuk-splash-bounce 1.2s ease-in-out infinite;
 	transform-origin: center;
