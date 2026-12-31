@@ -526,6 +526,8 @@ class TestHealthBukTenancy(IntegrationTestCase):
 				)
 			finally:
 				frappe.local.form_dict = old_form
+			# Generic methods may carry non-DocType keys in the doctype argument.
+			_guard_doctype_request("read", "General Ledger")
 		# A selectable module the facility does not have is still blocked.
 		self._set_modules(ARENA, {"Accounts"})
 		with self.set_user(arena_admin):

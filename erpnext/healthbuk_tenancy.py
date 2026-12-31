@@ -2356,6 +2356,11 @@ def _guard_doctype_request(ptype: str, doctype: str, name: str | None = None, na
 		return
 	category = classify_doctype(doctype)
 	if category is None:
+		# Some generic UI methods carry a Report/Page name in a ``doctype``
+		# argument (for example User Settings keys). Only installed DocTypes
+		# need tenancy gating here.
+		if not frappe.db.exists("DocType", doctype):
+			return
 		frappe.throw(
 			_("This record type is not available to facility users."), frappe.PermissionError
 		)
