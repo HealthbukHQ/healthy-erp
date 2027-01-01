@@ -118,7 +118,7 @@ ssh -i ~/cashbuk_deploy frappe@<EC2_PUBLIC_IP> "cd /opt/cashbuk/healthy-erp && g
 
 ## 6. Deploy
 
-The workflow `.github/workflows/deploy-aws.yml` runs on pushes to `main` and can also be run manually from **Actions → Deploy to AWS → Run workflow**.
+The workflow `.github/workflows/deploy-aws.yml` runs on pushes to `main-app` and can also be run manually from **Actions → Deploy to AWS → Run workflow** (choose a branch). Jobs use the `production` GitHub environment: create it under **Settings → Environments** and add required reviewers so each deploy needs approval.
 
 It SSHes to the server and runs `deployment/native/deploy.sh`, which:
 
