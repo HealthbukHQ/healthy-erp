@@ -89,12 +89,27 @@ REFUND_VENDOR_NAME = "HealthBuk Refund Vendor"
 
 INTEGRATION_USER_DOMAIN = "cashbuk.com"
 DEFAULT_INTEGRATION_ROLES = (
+	"System Manager",
 	"Accounts Manager",
 	"Sales Manager",
 	"Purchase Manager",
 	"Stock Manager",
 	"Item Manager",
 )
+
+
+def _get_default_integration_roles() -> list[str]:
+	"""Mirror Frappe setup wizard default roles so the integration user has full access."""
+	try:
+		from frappe.permissions import AUTOMATIC_ROLES
+	except Exception:
+		AUTOMATIC_ROLES = {"Guest", "All", "Desk User"}
+
+	skip_roles = {"Administrator", "Customer", "Supplier", "Partner", "Employee"}.union(AUTOMATIC_ROLES)
+	roles = [r for r in frappe.get_all("Role", pluck="name") if r not in skip_roles]
+	if "System Manager" not in roles and frappe.db.exists("Role", "System Manager"):
+		roles.append("System Manager")
+	return roles or list(DEFAULT_INTEGRATION_ROLES)
 
 INTEGRATION_ID_UNIQUE_DOCTYPES = (
 	"Sales Invoice",
@@ -240,6 +255,8 @@ def ensure_integration_id_fields():
 			continue
 		meta = frappe.get_meta(doctype)
 		if meta.get_field("integration_id"):
+			if not frappe.db.has_column(doctype, "integration_id"):
+				frappe.reload_doctype(doctype, force=True)
 			continue
 		insert_after = spec.get("insert_after")
 		if not meta.get_field(insert_after):
@@ -258,6 +275,10 @@ def ensure_integration_id_fields():
 		fields[doctype] = [custom_field]
 	if fields:
 		create_custom_fields(fields, ignore_validate=True)
+		frappe.clear_cache()
+		for doctype in fields:
+			if not frappe.db.has_column(doctype, "integration_id"):
+				frappe.reload_doctype(doctype, force=True)
 
 
 def ensure_company_integration_fields():
@@ -512,25 +533,23 @@ def _find_company_account_by_root_type(company: str, root_types: tuple[str, ...]
 
 def get_default_payment_account(company: str, account_kind: str = "cash") -> str | None:
 	"""Return the company's account to use for a Mode of Payment row."""
-	company_doc = frappe.db.get_value(
-		"Company",
-		company,
-		["default_cash_account", "default_bank_account"],
-		as_dict=True,
-	)
-	if not company_doc:
+	if not frappe.db.exists("Company", company):
 		return None
+	from erpnext.accounts.default_accounts import get_default_account
+
+	default_cash = get_default_account(company, "CASH")
+	default_bank = get_default_account(company, "BANK")
 	if account_kind == "cash":
 		candidates = (
-			company_doc.default_cash_account,
-			company_doc.default_bank_account,
+			default_cash,
+			default_bank,
 			_find_company_account(company, ("Cash",)),
 			_find_company_account(company, ("Bank",)),
 		)
 	else:
 		candidates = (
-			company_doc.default_bank_account,
-			company_doc.default_cash_account,
+			default_bank,
+			default_cash,
 			_find_company_account(company, ("Bank",)),
 			_find_company_account(company, ("Cash",)),
 		)
@@ -593,16 +612,17 @@ def get_facility_mode_accounts(company: str) -> list[dict]:
 
 def get_company_account_defaults(company: str) -> dict:
 	"""Return the company's default ledgers for payments and invoices."""
-	fields = (
-		"default_receivable_account",
-		"default_payable_account",
-		"default_income_account",
-		"default_expense_account",
-		"default_cash_account",
-		"default_bank_account",
-	)
-	company_doc = frappe.db.get_value("Company", company, list(fields), as_dict=True) or {}
-	values = {fieldname: company_doc.get(fieldname) for fieldname in fields}
+	from erpnext.accounts.default_accounts import get_default_account
+
+	field_map = {
+		"default_receivable_account": "RECEIVABLE",
+		"default_payable_account": "PAYABLE",
+		"default_income_account": "INCOME",
+		"default_expense_account": "COST_OF_GOODS_SOLD",
+		"default_cash_account": "CASH",
+		"default_bank_account": "BANK",
+	}
+	values = {fieldname: get_default_account(company, purpose) for fieldname, purpose in field_map.items()}
 	fallbacks = {
 		"default_receivable_account": ("Receivable",),
 		"default_payable_account": ("Payable",),
@@ -1136,8 +1156,12 @@ def ensure_integration_user(
 	first_name = (company_doc.abbr or company_doc.company_name or "CashBuk").strip()[:140]
 
 	changed = False
-	if frappe.db.exists("User", email):
-		user = frappe.get_doc("User", email)
+	user_name = email if frappe.db.exists("User", email) else frappe.db.get_value("User", {"email": email}, "name")
+	if user_name:
+		user = frappe.get_doc("User", user_name)
+		if user.email != email:
+			user.email = email
+			changed = True
 		if not user.enabled:
 			_ensure_user_enabled(user)
 			changed = True
@@ -1162,7 +1186,7 @@ def ensure_integration_user(
 		user.flags.ignore_permissions = True
 		user.insert(ignore_permissions=True)
 
-	desired_roles = tuple(roles or DEFAULT_INTEGRATION_ROLES)
+	desired_roles = tuple(roles or _get_default_integration_roles())
 	if _ensure_user_roles(user, desired_roles):
 		changed = True
 	if changed:
