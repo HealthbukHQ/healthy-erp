@@ -1,0 +1,28 @@
+# Production overrides for the frappe_docker stack.
+# Runs the image built by deploy.sh. No source bind mounts, no dev ports.
+# Used by compose.sh together with the frappe_docker files listed there.
+
+x-cashbuk-image: &cashbuk-image
+  image: ${CASHBUK_IMAGE}:${CASHBUK_TAG}
+  pull_policy: never
+  restart: unless-stopped
+
+services:
+  backend:
+    <<: *cashbuk-image
+  queue-long:
+    <<: *cashbuk-image
+  queue-short:
+    <<: *cashbuk-image
+  scheduler:
+    <<: *cashbuk-image
+  websocket:
+    <<: *cashbuk-image
+  frontend:
+    <<: *cashbuk-image
+  configurator:
+    image: ${CASHBUK_IMAGE}:${CASHBUK_TAG}
+    pull_policy: never
+  create-site:
+    image: ${CASHBUK_IMAGE}:${CASHBUK_TAG}
+    pull_policy: never
