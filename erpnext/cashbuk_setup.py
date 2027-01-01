@@ -27,17 +27,16 @@ INTEGRATION_FIELDS = {
 
 COMPANY_INTEGRATION_FIELDS = (
 	{
-		"fieldname": "cb_integration_section",
-		"fieldtype": "Section Break",
-		"label": "CashBuk Integration",
-		"insert_after": "parent_company",
-		"collapsible": 0,
+		"fieldname": "cb_integration_tab",
+		"fieldtype": "Tab Break",
+		"label": "Integration",
+		"insert_after": "registration_details",
 	},
 	{
 		"fieldname": "integration_user",
 		"fieldtype": "Data",
 		"label": "Integration User",
-		"insert_after": "cb_integration_section",
+		"insert_after": "cb_integration_tab",
 		"read_only": 1,
 		"no_copy": 1,
 	},
@@ -294,6 +293,30 @@ def ensure_company_integration_fields():
 
 	if not frappe.db.exists("DocType", "Company"):
 		return
+
+	# migrate earlier section break to a dedicated tab
+	old = frappe.db.get_value("Custom Field", {"dt": "Company", "fieldname": "cb_integration_section"}, "name")
+	if old:
+		frappe.db.set_value(
+			"Custom Field",
+			old,
+			{
+				"fieldname": "cb_integration_tab",
+				"fieldtype": "Tab Break",
+				"label": "Integration",
+				"insert_after": "registration_details",
+			},
+			update_modified=False,
+		)
+		user_field = frappe.db.get_value(
+			"Custom Field", {"dt": "Company", "fieldname": "integration_user"}, "name"
+		)
+		if user_field:
+			frappe.db.set_value(
+				"Custom Field", user_field, "insert_after", "cb_integration_tab", update_modified=False
+			)
+		frappe.clear_cache(doctype="Company")
+
 	meta = frappe.get_meta("Company")
 	fields = []
 	for spec in COMPANY_INTEGRATION_FIELDS:
