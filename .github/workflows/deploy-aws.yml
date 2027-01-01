@@ -1,0 +1,85 @@
+name: Deploy to AWS
+
+on:
+  push:
+    branches: [main-app]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to deploy
+        required: false
+        default: main-app
+        type: string
+
+concurrency:
+  group: cashbuk-production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy over SSH
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Deploy on AWS server
+        env:
+          SSH_HOST: ${{ secrets.AWS_HOST }}
+          SSH_USER: ${{ secrets.AWS_USER }}
+          SSH_PORT: ${{ secrets.AWS_PORT || '22' }}
+          SSH_PRIVATE_KEY: ${{ secrets.AWS_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH || '/opt/cashbuk/healthy-erp' }}
+          DEPLOY_BRANCH: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.branch || 'main-app' }}
+        run: |
+          set -euo pipefail
+
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY; do
+            value="${!name:-}"
+            if [ -z "$value" ]; then
+              echo "Missing required secret: $name" >&2
+              exit 1
+            fi
+          done
+
+          case "$DEPLOY_BRANCH" in
+            *[!A-Za-z0-9._/-]*|'')
+              echo "Invalid deploy branch: $DEPLOY_BRANCH" >&2
+              exit 1
+              ;;
+          esac
+
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          printf -v remote_path '%q' "$DEPLOY_PATH"
+          printf -v remote_branch '%q' "$DEPLOY_BRANCH"
+
+          ssh -i ~/.ssh/id_deploy -p "$SSH_PORT" \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$SSH_USER@$SSH_HOST" "bash -s -- $remote_path $remote_branch" <<'REMOTE'
+          set -euo pipefail
+          deploy_path="$1"
+          deploy_branch="$2"
+
+          cd "$deploy_path"
+
+          # Bootstrap the first GitHub Actions deploy on a server checkout that
+          # predates deployment/native/deploy.sh.
+          native_deploy="$deploy_path/deployment/native/deploy.sh"
+          if [ ! -f "$native_deploy" ]; then
+            git fetch origin "refs/heads/$deploy_branch:refs/remotes/origin/$deploy_branch"
+            if git show-ref --verify --quiet "refs/heads/$deploy_branch"; then
+              git switch "$deploy_branch"
+            else
+              git switch -c "$deploy_branch" --track "origin/$deploy_branch"
+            fi
+            git merge --ff-only "origin/$deploy_branch"
+          fi
+
+          DEPLOY_BRANCH="$deploy_branch" bash "$native_deploy" "$deploy_branch"
+          REMOTE
