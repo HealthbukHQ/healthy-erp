@@ -4,8 +4,8 @@
 """CashBuk bootstrap setup for a single-facility ERPNext site.
 
 This module creates the master data and per-company defaults needed by
-HealthManager/CashBuk integrations. It is intentionally single-tenant:
-one ERPNext site represents one facility (one Company).
+HealthManager/CashBuk integrations. One ERPNext site represents one facility
+(one Company): there is no facility selection or tenancy layer here.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 INTEGRATION_FIELDS = {
 	"Sales Invoice": {"insert_after": "naming_series", "allow_on_submit": 1},
@@ -23,6 +24,42 @@ INTEGRATION_FIELDS = {
 	"Cost Center": {"insert_after": "cost_center_name"},
 	"Branch": {"insert_after": "branch"},
 }
+
+COMPANY_INTEGRATION_FIELDS = (
+	{
+		"fieldname": "integration_user",
+		"fieldtype": "Data",
+		"label": "Integration User",
+		"insert_after": "company_name",
+		"read_only": 1,
+		"no_copy": 1,
+	},
+	{
+		"fieldname": "integration_email",
+		"fieldtype": "Data",
+		"label": "Integration Email",
+		"insert_after": "integration_user",
+		"read_only": 1,
+		"no_copy": 1,
+	},
+	{
+		"fieldname": "integration_public_key",
+		"fieldtype": "Data",
+		"label": "Integration Public Key",
+		"insert_after": "integration_email",
+		"read_only": 1,
+		"no_copy": 1,
+	},
+	{
+		"fieldname": "integration_secret_key",
+		"fieldtype": "Password",
+		"label": "Integration Secret Key",
+		"insert_after": "integration_public_key",
+		"read_only": 1,
+		"hidden": 1,
+		"no_copy": 1,
+	},
+)
 
 REVENUE_CATEGORIES = (
 	"General Bill",
@@ -59,16 +96,32 @@ DEFAULT_INTEGRATION_ROLES = (
 	"Item Manager",
 )
 
+INTEGRATION_ID_UNIQUE_DOCTYPES = (
+	"Sales Invoice",
+	"Purchase Invoice",
+	"Payment Entry",
+	"Branch",
+	"Cost Center",
+	"Item",
+)
+
+
+# ---------------------------------------------------------------------------
+# Entry points
+# ---------------------------------------------------------------------------
+
 
 def after_install(args=None):
 	"""Install hook: create shared CashBuk masters."""
 	ensure_shared_setup()
+	ensure_integration_id_uniqueness_indexes()
 	ensure_company_setup_for_all_companies()
 
 
 def after_migrate():
 	"""Migrate hook: keep shared and company CashBuk defaults in sync."""
 	ensure_shared_setup()
+	ensure_integration_id_uniqueness_indexes()
 	ensure_company_setup_for_all_companies()
 
 
@@ -79,16 +132,23 @@ def after_setup_wizard(args=None):
 	cash_patient_name = _arg(args, "cashbuk_cash_patient_name") or CASH_PATIENT_NAME
 	refund_vendor_name = _arg(args, "cashbuk_refund_vendor_name") or REFUND_VENDOR_NAME
 	if company:
-		ensure_company_setup(company, cash_patient_name=cash_patient_name, refund_vendor_name=refund_vendor_name)
+		ensure_company_setup(
+			company,
+			cash_patient_name=cash_patient_name,
+			refund_vendor_name=refund_vendor_name,
+		)
+		ensure_integration_user(company)
 	else:
 		ensure_company_setup_for_all_companies(
 			cash_patient_name=cash_patient_name,
 			refund_vendor_name=refund_vendor_name,
 		)
+		for company_name in frappe.get_all("Company", pluck="name", ignore_permissions=True):
+			ensure_integration_user(company_name)
 
 
 def on_company_update(doc, method=None):
-	"""Company hook: idempotently ensure per-facility defaults."""
+	"""Company hook: idempotently ensure per-company defaults."""
 	if not doc or not getattr(doc, "name", None):
 		return
 	ensure_shared_setup()
@@ -98,15 +158,53 @@ def on_company_update(doc, method=None):
 def ensure_shared_setup():
 	"""Create shared masters required by CashBuk sync."""
 	ensure_integration_id_fields()
+	ensure_company_integration_fields()
 	ensure_shared_modes_of_payment()
 	ensure_shared_item_groups()
 	ensure_uom(PRODUCT_UOM, must_be_whole_number=1)
 	ensure_shared_service_items()
 
 
-def ensure_company_setup_for_all_companies(cash_patient_name: str | None = None, refund_vendor_name: str | None = None):
-	for company in frappe.get_all("Company", pluck="name"):
-		ensure_company_setup(company, cash_patient_name=cash_patient_name, refund_vendor_name=refund_vendor_name)
+def ensure_company_setup_for_all_companies(
+	cash_patient_name: str | None = None, refund_vendor_name: str | None = None
+):
+	for company in frappe.get_all("Company", pluck="name", ignore_permissions=True):
+		ensure_company_setup(
+			company,
+			cash_patient_name=cash_patient_name,
+			refund_vendor_name=refund_vendor_name,
+		)
+
+
+def ensure_company_setup(
+	company: str,
+	cash_patient_name: str | None = None,
+	refund_vendor_name: str | None = None,
+):
+	"""Idempotently provision the records the site needs for CashBuk sync."""
+	if not company or not frappe.db.exists("Company", company):
+		return
+	ensure_integration_id_fields()
+	ensure_company_integration_fields()
+	ensure_shared_modes_of_payment()
+	ensure_product_defaults()
+	ensure_shared_service_items()
+	ensure_company_mode_of_payment_accounts(company)
+	ensure_facility_parties(
+		company,
+		cash_patient_name=cash_patient_name,
+		refund_vendor_name=refund_vendor_name,
+	)
+
+
+def ensure_facility_erp_setup(company: str):
+	"""Compatibility alias for the per-company setup entry point."""
+	return ensure_company_setup(company)
+
+
+def ensure_shared_revenue_items():
+	"""Compatibility alias for shared revenue/expense service items."""
+	return ensure_shared_service_items()
 
 
 def _company_from_setup_args(args) -> str | None:
@@ -160,6 +258,25 @@ def ensure_integration_id_fields():
 		fields[doctype] = [custom_field]
 	if fields:
 		create_custom_fields(fields, ignore_validate=True)
+
+
+def ensure_company_integration_fields():
+	"""Add hidden server-managed integration connection fields on Company."""
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	if not frappe.db.exists("DocType", "Company"):
+		return
+	meta = frappe.get_meta("Company")
+	fields = []
+	for spec in COMPANY_INTEGRATION_FIELDS:
+		if meta.get_field(spec["fieldname"]):
+			continue
+		field = dict(spec)
+		if not meta.get_field(field.get("insert_after")):
+			field["insert_after"] = "company_name" if meta.get_field("company_name") else None
+		fields.append(field)
+	if fields:
+		create_custom_fields({"Company": fields}, ignore_validate=True)
 
 
 # ---------------------------------------------------------------------------
@@ -275,6 +392,49 @@ def ensure_product_defaults():
 	ensure_uom(PRODUCT_UOM, must_be_whole_number=1)
 
 
+def get_service_item_name(category: str) -> str | None:
+	tag = service_item_integration_id(category)
+	name = frappe.db.get_value("Item", {"integration_id": tag}, "name")
+	if name:
+		return name
+	return category if frappe.db.exists("Item", category) else None
+
+
+def get_shared_service_items() -> list[dict]:
+	rows = []
+	for category in SERVICE_ITEM_CATEGORIES:
+		row = frappe.db.get_value(
+			"Item",
+			{"integration_id": service_item_integration_id(category)},
+			[
+				"name",
+				"item_name",
+				"item_group",
+				"stock_uom",
+				"is_stock_item",
+				"is_sales_item",
+				"is_purchase_item",
+			],
+			as_dict=True,
+		)
+		if row:
+			rows.append(
+				{
+					"name": row.name,
+					"item_code": row.name,
+					"item_name": row.item_name,
+					"item_group": row.item_group,
+					"stock_uom": row.stock_uom,
+					"is_stock_item": bool(row.is_stock_item),
+					"is_sales_item": bool(row.is_sales_item),
+					"is_purchase_item": bool(row.is_purchase_item),
+					"category": category,
+					"kind": "expense" if category in EXPENSE_CATEGORIES else "revenue",
+				}
+			)
+	return rows
+
+
 # ---------------------------------------------------------------------------
 # Modes of Payment and per-company accounts
 # ---------------------------------------------------------------------------
@@ -326,127 +486,196 @@ def _find_company_account(company: str, account_types: tuple[str, ...]) -> str |
 			"Account",
 			{"company": company, "account_type": account_type, "is_group": 0, "disabled": 0},
 			"name",
-			order_by="is_group asc, name asc",
+			order_by="name asc",
 		)
 		if account:
 			return account
 	return None
 
 
-def _default_payment_account(company: str, account_kind: str) -> str | None:
-	company_doc = frappe.get_cached_doc("Company", company)
+def _find_company_account_by_root_type(company: str, root_types: tuple[str, ...]) -> str | None:
+	rows = frappe.get_all(
+		"Account",
+		filters={
+			"company": company,
+			"is_group": 0,
+			"disabled": 0,
+			"root_type": ["in", list(root_types)],
+		},
+		pluck="name",
+		order_by="name asc",
+		limit=1,
+		ignore_permissions=True,
+	)
+	return rows[0] if rows else None
+
+
+def get_default_payment_account(company: str, account_kind: str = "cash") -> str | None:
+	"""Return the company's account to use for a Mode of Payment row."""
+	company_doc = frappe.db.get_value(
+		"Company",
+		company,
+		["default_cash_account", "default_bank_account"],
+		as_dict=True,
+	)
+	if not company_doc:
+		return None
 	if account_kind == "cash":
-		for fieldname in ("default_cash_account", "default_bank_account"):
-			account = _valid_payment_account(company_doc.get(fieldname), company)
-			if account:
-				return account
-		return _find_company_account(company, ("Cash", "Bank"))
-	for fieldname in ("default_bank_account", "default_cash_account"):
-		account = _valid_payment_account(company_doc.get(fieldname), company)
+		candidates = (
+			company_doc.default_cash_account,
+			company_doc.default_bank_account,
+			_find_company_account(company, ("Cash",)),
+			_find_company_account(company, ("Bank",)),
+		)
+	else:
+		candidates = (
+			company_doc.default_bank_account,
+			company_doc.default_cash_account,
+			_find_company_account(company, ("Bank",)),
+			_find_company_account(company, ("Cash",)),
+		)
+	for candidate in candidates:
+		account = _valid_payment_account(candidate, company)
 		if account:
 			return account
 	return _find_company_account(company, ("Bank", "Cash"))
 
 
 def ensure_company_mode_of_payment_accounts(company: str):
+	"""Ensure every shared Mode of Payment has a valid row for this company."""
+	if not frappe.db.exists("Company", company):
+		return
 	ensure_shared_modes_of_payment()
 	for spec in MODES_OF_PAYMENT:
-		name = spec["mode_of_payment"]
-		if not frappe.db.exists("Mode of Payment", name):
+		mode_name = spec["mode_of_payment"]
+		if not frappe.db.exists("Mode of Payment", mode_name):
 			continue
-		doc = frappe.get_doc("Mode of Payment", name)
-		if any(row.company == company and row.default_account for row in doc.accounts):
-			continue
-		account = _default_payment_account(company, spec["account_kind"])
+		account = get_default_payment_account(company, spec.get("account_kind", "cash"))
 		if not account:
-			# No company cash/bank account yet (e.g. chart of accounts not created).
-			# Leave this idempotent no-op; after_migrate/company update will retry.
 			continue
-		doc.append("accounts", {"company": company, "default_account": account})
-		doc.flags.ignore_permissions = True
-		doc.save(ignore_permissions=True)
+		mode = frappe.get_doc("Mode of Payment", mode_name)
+		existing = next((row for row in mode.accounts or [] if row.company == company), None)
+		if existing:
+			if _valid_payment_account(existing.default_account, company):
+				continue
+			existing.default_account = account
+		else:
+			mode.append("accounts", {"company": company, "default_account": account})
+		mode.flags.ignore_permissions = True
+		mode.save(ignore_permissions=True)
+
+
+def get_facility_mode_accounts(company: str) -> list[dict]:
+	"""Return the shared modes with this company's default account rows."""
+	rows = []
+	for spec in MODES_OF_PAYMENT:
+		mode_name = spec["mode_of_payment"]
+		mode_row = frappe.db.get_value(
+			"Mode of Payment", mode_name, ["name", "type", "enabled"], as_dict=True
+		)
+		if not mode_row:
+			continue
+		account = frappe.db.get_value(
+			"Mode of Payment Account",
+			{"parent": mode_name, "company": company},
+			"default_account",
+		)
+		rows.append(
+			{
+				"name": mode_row.name,
+				"type": mode_row.type,
+				"enabled": bool(mode_row.enabled),
+				"default_account": account,
+			}
+		)
+	return rows
+
+
+def get_company_account_defaults(company: str) -> dict:
+	"""Return the company's default ledgers for payments and invoices."""
+	fields = (
+		"default_receivable_account",
+		"default_payable_account",
+		"default_income_account",
+		"default_expense_account",
+		"default_cash_account",
+		"default_bank_account",
+	)
+	company_doc = frappe.db.get_value("Company", company, list(fields), as_dict=True) or {}
+	values = {fieldname: company_doc.get(fieldname) for fieldname in fields}
+	fallbacks = {
+		"default_receivable_account": ("Receivable",),
+		"default_payable_account": ("Payable",),
+		"default_income_account": ("Income Account",),
+		"default_expense_account": ("Expense Account", "Cost of Goods Sold"),
+		"default_cash_account": ("Cash",),
+		"default_bank_account": ("Bank",),
+	}
+	for fieldname, account_types in fallbacks.items():
+		if not values.get(fieldname):
+			values[fieldname] = _find_company_account(company, account_types)
+	if not values.get("default_income_account"):
+		values["default_income_account"] = _find_company_account_by_root_type(company, ("Income",))
+	if not values.get("default_expense_account"):
+		values["default_expense_account"] = _find_company_account_by_root_type(company, ("Expense",))
+	return values
+
+
+def get_company_root_cost_center(company: str) -> str | None:
+	"""Return the group Cost Center that branch Cost Centers hang under."""
+	root = frappe.db.get_value(
+		"Cost Center",
+		{"company": company, "is_group": 1},
+		"name",
+		order_by="lft asc",
+	)
+	if root:
+		return root
+	abbr = frappe.db.get_value("Company", company, "abbr") or company
+	fallback = f"{company} - {abbr}"
+	return fallback if frappe.db.exists("Cost Center", fallback) else None
 
 
 # ---------------------------------------------------------------------------
-# Per-company bootstrap (Cash Patient, refund vendor, payment accounts)
+# Company parties: Cash Patient and HealthBuk Refund Vendor
 # ---------------------------------------------------------------------------
 
 
-def ensure_cash_patient(company: str, customer_name: str | None = None):
-	customer_name = (customer_name or CASH_PATIENT_NAME).strip() or CASH_PATIENT_NAME
-	existing = frappe.db.get_value("Customer", {"integration_id": CASH_PATIENT_NAME}, "name")
-	if existing:
-		_maybe_rename_party("Customer", existing, "customer_name", customer_name, CASH_PATIENT_NAME)
-		return existing
-	if frappe.db.exists("Customer", customer_name):
-		# Existing manual/customer with same name but no integration tag; don't overwrite it.
-		return customer_name
-	customer = frappe.get_doc(
-		{
-			"doctype": "Customer",
-			"customer_name": customer_name,
-			"customer_type": "Individual",
-			"customer_group": _default_customer_group(),
-			"territory": _default_territory(),
-			"integration_id": CASH_PATIENT_NAME,
-		}
+def _default_leaf_group(doctype: str, name_field: str, root_name: str, preferred: str) -> str | None:
+	rows = frappe.get_all(
+		doctype,
+		filters={"is_group": 0},
+		fields=["name", name_field],
+		order_by="name asc",
+		ignore_permissions=True,
 	)
-	customer.flags.ignore_permissions = True
-	customer.insert(ignore_permissions=True)
-	return customer.name
-
-
-def ensure_refund_vendor(company: str, supplier_name: str | None = None):
-	supplier_name = (supplier_name or REFUND_VENDOR_NAME).strip() or REFUND_VENDOR_NAME
-	existing = frappe.db.get_value("Supplier", {"integration_id": REFUND_VENDOR_NAME}, "name")
-	if existing:
-		_maybe_rename_party("Supplier", existing, "supplier_name", supplier_name, REFUND_VENDOR_NAME)
-		return existing
-	if frappe.db.exists("Supplier", supplier_name):
-		# Existing manual/supplier with same name but no integration tag; don't overwrite it.
-		return supplier_name
-	supplier = frappe.get_doc(
-		{
-			"doctype": "Supplier",
-			"supplier_name": supplier_name,
-			"supplier_type": "Company",
-			"supplier_group": _default_supplier_group(),
-			"integration_id": REFUND_VENDOR_NAME,
-		}
-	)
-	supplier.flags.ignore_permissions = True
-	supplier.insert(ignore_permissions=True)
-	return supplier.name
-
-
-def _maybe_rename_party(doctype: str, name: str, fieldname: str, desired: str, default_name: str):
-	"""Rename only untouched default-named records during setup customization."""
-	if not desired or desired == default_name:
-		return
-	current = frappe.db.get_value(doctype, name, fieldname)
-	if current != default_name or name != default_name:
-		return
-	if frappe.db.exists(doctype, desired):
-		return
-	try:
-		frappe.rename_doc(doctype, name, desired, force=True, ignore_permissions=True)
-	except Exception:
-		# Keep bootstrap idempotent; renaming is best-effort during setup.
-		frappe.log_error(title=f"CashBuk {doctype} rename skipped", message=frappe.get_traceback())
-
-
-def _default_customer_group() -> str | None:
-	for name in ("All Customer Groups", "Commercial", "Individual"):
-		if frappe.db.exists("Customer Group", name):
-			return name
-	return frappe.db.get_value("Customer Group", {}, "name")
-
-
-def _default_supplier_group() -> str | None:
-	for name in ("All Supplier Groups", "Services", "Local"):
-		if frappe.db.exists("Supplier Group", name):
-			return name
-	return frappe.db.get_value("Supplier Group", {}, "name")
+	names = {row.get(name_field) or row.name for row in rows}
+	if preferred in names:
+		return preferred
+	if rows:
+		return rows[0].get(name_field) or rows[0].name
+	parent_field = "parent_customer_group" if doctype == "Customer Group" else "parent_supplier_group"
+	if not frappe.db.exists(doctype, root_name):
+		root = frappe.get_doc(
+			{
+				"doctype": doctype,
+				name_field: root_name,
+				"is_group": 1,
+				parent_field: "",
+			}
+		)
+		_insert_doc(root)
+	if not frappe.db.exists(doctype, preferred):
+		doc = frappe.get_doc(
+			{
+				"doctype": doctype,
+				name_field: preferred,
+				"is_group": 0,
+				parent_field: root_name,
+			}
+		)
+		_insert_doc(doc)
+	return preferred
 
 
 def _default_territory() -> str | None:
@@ -456,17 +685,345 @@ def _default_territory() -> str | None:
 	return frappe.db.get_value("Territory", {}, "name")
 
 
-def ensure_company_setup(company: str, cash_patient_name: str | None = None, refund_vendor_name: str | None = None):
-	"""Idempotently provision the records a facility needs for CashBuk sync."""
-	if not company or not frappe.db.exists("Company", company):
+def _party_display_field(doctype: str) -> str:
+	return "customer_name" if doctype == "Customer" else "supplier_name"
+
+
+def find_facility_party(doctype: str, display_name: str, company: str | None = None) -> str | None:
+	"""Find an existing party by display name, honouring legacy company restrictions."""
+	display_field = _party_display_field(doctype)
+	rows = frappe.get_all(
+		doctype,
+		filters={display_field: display_name},
+		fields=["name", "restrict_to_companies"],
+		order_by="creation asc",
+		ignore_permissions=True,
+	)
+	for row in rows:
+		if not row.restrict_to_companies:
+			return row.name
+		if company and frappe.db.exists(
+			"Company Restriction",
+			{
+				"parent": row.name,
+				"parenttype": doctype,
+				"parentfield": "allowed_companies",
+				"company": company,
+			},
+		):
+			return row.name
+	return None
+
+
+def get_facility_party(doctype: str, display_name: str, company: str) -> str:
+	existing = find_facility_party(doctype, display_name, company)
+	if existing:
+		return existing
+
+	abbr = frappe.db.get_value("Company", company, "abbr") or company
+	desired_name = display_name
+	counter = 2
+	while frappe.db.exists(doctype, desired_name):
+		desired_name = f"{display_name} - {abbr}" if counter == 2 else f"{display_name} - {abbr} - {counter}"
+		counter += 1
+
+	if doctype == "Customer":
+		payload = {
+			"doctype": "Customer",
+			"customer_name": display_name,
+			"customer_type": "Individual",
+			"customer_group": _default_leaf_group(
+				"Customer Group", "customer_group_name", "All Customer Groups", "Individual"
+			),
+		}
+		territory = _default_territory()
+		if territory:
+			payload["territory"] = territory
+	else:
+		payload = {
+			"doctype": "Supplier",
+			"supplier_name": display_name,
+			"supplier_type": "Company",
+			"supplier_group": _default_leaf_group(
+				"Supplier Group", "supplier_group_name", "All Supplier Groups", "Services"
+			),
+		}
+
+	doc = frappe.get_doc(payload)
+	doc.flags.ignore_permissions = True
+	doc.insert(ignore_permissions=True, set_name=desired_name)
+	return doc.name
+
+
+def _rename_default_party(doctype: str, name: str, fieldname: str, desired: str, default_name: str):
+	"""Rename only untouched default-named records during setup customization."""
+	if not desired or desired == default_name:
+		return name
+	current = frappe.db.get_value(doctype, name, fieldname)
+	if current != default_name:
+		return name
+	if name == default_name and not frappe.db.exists(doctype, desired):
+		try:
+			name = frappe.rename_doc(
+				doctype, name, desired, force=True, ignore_permissions=True
+			)
+		except Exception:
+			frappe.log_error(title=f"CashBuk {doctype} rename skipped", message=frappe.get_traceback())
+	frappe.db.set_value(doctype, name, fieldname, desired, update_modified=False)
+	return name
+
+
+def ensure_cash_patient(company: str, customer_name: str | None = None):
+	desired = (customer_name or CASH_PATIENT_NAME).strip() or CASH_PATIENT_NAME
+	existing = find_facility_party("Customer", desired, company)
+	if existing:
+		return existing
+	if desired != CASH_PATIENT_NAME:
+		default_patient = find_facility_party("Customer", CASH_PATIENT_NAME, company)
+		if default_patient:
+			return _rename_default_party(
+				"Customer", default_patient, "customer_name", desired, CASH_PATIENT_NAME
+			)
+	return get_facility_party("Customer", desired, company)
+
+
+def ensure_refund_vendor(company: str, supplier_name: str | None = None):
+	desired = (supplier_name or REFUND_VENDOR_NAME).strip() or REFUND_VENDOR_NAME
+	existing = find_facility_party("Supplier", desired, company)
+	if existing:
+		return existing
+	if desired != REFUND_VENDOR_NAME:
+		default_vendor = find_facility_party("Supplier", REFUND_VENDOR_NAME, company)
+		if default_vendor:
+			return _rename_default_party(
+				"Supplier", default_vendor, "supplier_name", desired, REFUND_VENDOR_NAME
+			)
+	return get_facility_party("Supplier", desired, company)
+
+
+def get_facility_customer(company: str, customer_name: str | None = None) -> str:
+	return ensure_cash_patient(company, customer_name=customer_name)
+
+
+def get_facility_supplier(company: str, supplier_name: str | None = None) -> str:
+	return ensure_refund_vendor(company, supplier_name=supplier_name)
+
+
+def ensure_facility_parties(
+	company: str,
+	cash_patient_name: str | None = None,
+	refund_vendor_name: str | None = None,
+):
+	if not frappe.db.exists("Company", company):
 		return
-	ensure_integration_id_fields()
-	ensure_shared_modes_of_payment()
-	ensure_product_defaults()
-	ensure_shared_service_items()
-	ensure_company_mode_of_payment_accounts(company)
 	ensure_cash_patient(company, customer_name=cash_patient_name)
 	ensure_refund_vendor(company, supplier_name=refund_vendor_name)
+
+
+def ensure_facility_parties_legacy(company: str):
+	"""Compatibility wrapper used by older callers."""
+	return ensure_facility_parties(company)
+
+
+# ---------------------------------------------------------------------------
+# Site company resolution (one site = one company)
+# ---------------------------------------------------------------------------
+
+
+def get_site_company_or_none() -> str | None:
+	default = frappe.db.get_single_value("Global Defaults", "default_company")
+	if default and frappe.db.exists("Company", default):
+		return default
+	rows = frappe.get_all("Company", pluck="name", order_by="creation asc", limit=1)
+	return rows[0] if rows else None
+
+
+def get_site_company(company: str | None = None) -> str:
+	"""Return the site's single company, validating an explicit company argument."""
+	site_company = get_site_company_or_none()
+	if not site_company:
+		frappe.throw(_("No Company exists on this site."), frappe.ValidationError)
+	if company:
+		if not frappe.db.exists("Company", company):
+			frappe.throw(_("Company {0} does not exist.").format(company), frappe.ValidationError)
+		if company != site_company:
+			frappe.throw(
+				_("Company {0} is not the company for this site ({1}).").format(
+					company, site_company
+				),
+				frappe.PermissionError,
+			)
+		return company
+	return site_company
+
+
+# ---------------------------------------------------------------------------
+# Integration ID uniqueness (per company for company-scoped doctypes)
+# ---------------------------------------------------------------------------
+
+
+def _integration_id_index_name(doctype: str) -> str:
+	# MariaDB index names are per-table; Postgres names are schema-scoped. Keep stable & short.
+	return f"hb_integration_id_company_{frappe.scrub(doctype)}"[:63]
+
+
+def _has_integration_id_index(doctype: str) -> bool:
+	table = f"tab{doctype}"
+	index_name = _integration_id_index_name(doctype)
+	if frappe.db.db_type == "postgres":
+		return bool(
+			frappe.db.sql(
+				"""select 1 from pg_indexes where tablename=%s and indexname=%s limit 1""",
+				(table, index_name),
+			)
+		)
+	rows = frappe.db.sql(f"SHOW INDEX FROM `{table}` WHERE Key_name=%s", (index_name,))
+	return bool(rows)
+
+
+def _integration_id_conflicts(doctype: str):
+	table = f"tab{doctype}"
+	meta = frappe.get_meta(doctype)
+	if not meta.get_field("integration_id"):
+		return []
+	name_agg = "string_agg(name::text, ',')" if frappe.db.db_type == "postgres" else "group_concat(name)"
+	null_empty = "coalesce(integration_id, '')" if frappe.db.db_type == "postgres" else "ifnull(integration_id, '')"
+	from_clause = f'"{table}"' if frappe.db.db_type == "postgres" else f"`{table}`"
+	if meta.get_field("company"):
+		return frappe.db.sql(
+			f"""
+			select company, integration_id, count(*) as count, {name_agg} as names
+			from {from_clause}
+			where {null_empty} != ''
+			group by company, integration_id
+			having count(*) > 1
+			""",
+			as_dict=True,
+		)
+	return frappe.db.sql(
+		f"""
+		select integration_id, count(*) as count, {name_agg} as names
+		from {from_clause}
+		where {null_empty} != ''
+		group by integration_id
+		having count(*) > 1
+		""",
+		as_dict=True,
+	)
+
+
+def audit_integration_id_uniqueness() -> list[dict]:
+	conflicts = []
+	for doctype in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		if not meta.get_field("integration_id"):
+			continue
+		for row in _integration_id_conflicts(doctype):
+			conflicts.append({"doctype": doctype, **row})
+	return conflicts
+
+
+def ensure_integration_id_uniqueness_indexes():
+	"""Create unique DB indexes for integration_id after auditing duplicates.
+
+	For company-scoped doctypes uniqueness is (company, integration_id).
+	For Item (shared master) uniqueness is global on integration_id.
+	"""
+	ensure_integration_id_fields()
+	for doctype in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		if not meta.get_field("integration_id"):
+			continue
+		table = f"tab{doctype}"
+		if frappe.db.db_type == "postgres":
+			frappe.db.sql(f'update "{table}" set integration_id = null where integration_id = \'\'')
+		else:
+			frappe.db.sql(f"update `{table}` set integration_id = null where integration_id = ''")
+
+	conflicts = audit_integration_id_uniqueness()
+	if conflicts:
+		details = "; ".join(
+			f"{row['doctype']} {row.get('company') or '-'} integration_id={row.get('integration_id')} names={row.get('names')}"
+			for row in conflicts[:20]
+		)
+		frappe.throw(
+			_("Cannot enforce integration_id uniqueness; resolve duplicates first: {0}").format(details),
+			frappe.ValidationError,
+		)
+
+	for doctype in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		if not meta.get_field("integration_id"):
+			continue
+		table = f"tab{doctype}"
+		index_name = _integration_id_index_name(doctype)
+		if _has_integration_id_index(doctype):
+			continue
+		has_company = bool(meta.get_field("company"))
+		if frappe.db.db_type == "postgres":
+			if has_company:
+				frappe.db.sql_ddl(
+					f'CREATE UNIQUE INDEX "{index_name}" ON "{table}" ("company", "integration_id") '
+					f"WHERE integration_id IS NOT NULL AND integration_id <> ''"
+				)
+			else:
+				frappe.db.sql_ddl(
+					f'CREATE UNIQUE INDEX "{index_name}" ON "{table}" ("integration_id") '
+					f"WHERE integration_id IS NOT NULL AND integration_id <> ''"
+				)
+		else:
+			columns = ("company", "integration_id") if has_company else ("integration_id",)
+			try:
+				frappe.db.add_unique(doctype, list(columns), constraint_name=index_name)
+			except Exception:
+				cols = ", ".join(f"`{c}`" for c in columns)
+				frappe.db.sql_ddl(f"ALTER TABLE `{table}` ADD UNIQUE INDEX `{index_name}` ({cols})")
+
+
+def validate_integration_id_uniqueness(doc, method=None):
+	integration_id = getattr(doc, "integration_id", None)
+	if integration_id is None:
+		return
+	integration_id = str(integration_id).strip()
+	if not integration_id:
+		if doc.get("integration_id") == "":
+			doc.integration_id = None
+		return
+	if doc.doctype not in INTEGRATION_ID_UNIQUE_DOCTYPES:
+		return
+	meta = frappe.get_meta(doc.doctype)
+	if not meta.get_field("integration_id"):
+		return
+
+	filters = {"integration_id": integration_id}
+	if doc.name:
+		filters["name"] = ["!=", doc.name]
+	if meta.get_field("company") and doc.get("company"):
+		filters["company"] = doc.company
+	elif meta.get_field("company") and not doc.get("company"):
+		return
+
+	existing = frappe.db.get_value(doc.doctype, filters, "name")
+	if existing:
+		if doc.get("company"):
+			frappe.throw(
+				_("{0} integration_id {1} is already used by {2} in company {3}.").format(
+					doc.doctype, integration_id, existing, doc.company
+				),
+				frappe.DuplicateEntryError,
+			)
+		frappe.throw(
+			_("{0} integration_id {1} is already used by {2}.").format(
+				doc.doctype, integration_id, existing
+			),
+			frappe.DuplicateEntryError,
+		)
 
 
 # ---------------------------------------------------------------------------
@@ -484,23 +1041,112 @@ def integration_user_email(company: str) -> str:
 	return f"{_slugify(abbr)}-integration@{INTEGRATION_USER_DOMAIN}"
 
 
-def ensure_integration_user(company: str | None = None, roles: tuple[str, ...] | None = None) -> dict:
-	"""Create/update a dedicated integration user and return API credentials.
+def is_integration_user(user: str | None = None) -> bool:
+	user = user or frappe.session.user
+	if not user or user == "Guest":
+		return False
+	if not frappe.db.exists("DocType", "Company"):
+		return False
+	if not frappe.get_meta("Company").get_field("integration_user"):
+		return False
+	return bool(frappe.db.exists("Company", {"integration_user": user}))
 
-	This is a minimal backend helper for single-site deployments. It does not add
-	Company UI fields and does not expose secrets in logs. The returned
-	``api_secret`` is only available when a new key is generated.
+
+def _ensure_user_enabled(user_doc):
+	if user_doc.enabled:
+		return
+	user_doc.enabled = 1
+
+
+def _ensure_user_roles(user_doc, desired_roles) -> bool:
+	existing_roles = {row.role for row in user_doc.get("roles") or []}
+	changed = False
+	for role in desired_roles:
+		if not frappe.db.exists("Role", role) or role in existing_roles:
+			continue
+		user_doc.append("roles", {"role": role})
+		changed = True
+	return changed
+
+
+def _ensure_company_user_permission(user: str, company: str):
+	from frappe.permissions import add_user_permission
+
+	rows = frappe.get_all(
+		"User Permission",
+		filters={"user": user, "allow": "Company"},
+		fields=["name", "for_value", "is_default"],
+		ignore_permissions=True,
+	)
+	matching = next((row for row in rows if row.for_value == company), None)
+	if not matching:
+		add_user_permission("Company", company, user, ignore_permissions=True, is_default=1)
+	elif not matching.is_default:
+		frappe.db.set_value(
+			"User Permission", matching.name, "is_default", 1, update_modified=False
+		)
+	frappe.defaults.set_user_default("company", company, user=user)
+
+
+def _store_company_integration_credentials(
+	company: str, user: str, email: str, api_key: str, api_secret: str
+):
+	from frappe.utils.password import set_encrypted_password
+
+	set_encrypted_password("Company", company, api_secret, "integration_secret_key")
+	masked_secret = "*" * len(api_secret or "")
+	frappe.db.set_value(
+		"Company",
+		company,
+		{
+			"integration_user": user,
+			"integration_email": email,
+			"integration_public_key": api_key,
+			"integration_secret_key": masked_secret or None,
+		},
+		update_modified=False,
+	)
+	try:
+		frappe.clear_document_cache("Company", company)
+	except Exception:
+		pass
+
+
+def _get_user_api_credentials(user: str) -> tuple[str | None, str | None]:
+	from frappe.utils.password import get_decrypted_password
+
+	api_key = frappe.db.get_value("User", user, "api_key")
+	api_secret = get_decrypted_password("User", user, "api_secret", raise_exception=False)
+	return api_key, api_secret
+
+
+def ensure_integration_user(
+	company: str | None = None, roles: tuple[str, ...] | None = None, rotate: bool = False
+) -> dict:
+	"""Create/update the site's dedicated integration user and return credentials.
+
+	Idempotent: re-running keeps the same user and API key/secret unless
+	``rotate=True``. Credentials are also stored on the Company (secret encrypted
+	in ``__Auth``) and never logged.
 	"""
-	company = company or frappe.db.get_single_value("Global Defaults", "default_company")
-	if not company or not frappe.db.exists("Company", company):
-		frappe.throw(_("A valid Company is required to create an integration user."))
-
+	company = get_site_company(company)
+	ensure_company_integration_fields()
 	email = integration_user_email(company)
 	company_doc = frappe.get_cached_doc("Company", company)
 	first_name = (company_doc.abbr or company_doc.company_name or "CashBuk").strip()[:140]
 
+	changed = False
 	if frappe.db.exists("User", email):
 		user = frappe.get_doc("User", email)
+		if not user.enabled:
+			_ensure_user_enabled(user)
+			changed = True
+		if user.first_name != first_name:
+			user.first_name = first_name
+			changed = True
+		if not user.enabled or user.user_type != "System User":
+			user.user_type = "System User"
+			changed = True
 	else:
 		user = frappe.get_doc(
 			{
@@ -517,33 +1163,49 @@ def ensure_integration_user(company: str | None = None, roles: tuple[str, ...] |
 		user.insert(ignore_permissions=True)
 
 	desired_roles = tuple(roles or DEFAULT_INTEGRATION_ROLES)
-	existing_roles = {row.role for row in user.get("roles") or []}
-	changed = False
-	for role in desired_roles:
-		if not frappe.db.exists("Role", role) or role in existing_roles:
-			continue
-		user.append("roles", {"role": role})
+	if _ensure_user_roles(user, desired_roles):
 		changed = True
 	if changed:
 		user.flags.ignore_permissions = True
 		user.save(ignore_permissions=True)
 
-	api_secret = None
-	if not user.api_key:
+	api_key, api_secret = _get_user_api_credentials(user.name)
+	if rotate or not api_key or not api_secret:
+		api_key = frappe.generate_hash(length=16)
 		api_secret = frappe.generate_hash(length=32)
-		user.api_key = frappe.generate_hash(length=16)
+		user.api_key = api_key
 		user.api_secret = api_secret
 		user.flags.ignore_permissions = True
 		user.save(ignore_permissions=True)
 
+	_ensure_company_user_permission(user.name, company)
+	_store_company_integration_credentials(company, user.name, email, api_key, api_secret)
+
+	try:
+		frappe.cache.hdel("roles", user.name)
+		frappe.cache.hdel("user_permissions", user.name)
+		frappe.cache.hdel("bootinfo", user.name)
+	except Exception:
+		pass
+
 	return {
 		"company": company,
 		"user": user.name,
-		"api_key": user.api_key,
+		"email": email,
+		"api_key": api_key,
 		"api_secret": api_secret,
-		"message": (
-			"Integration user is ready. Store api_secret securely now; it is only returned when generated."
-			if api_secret
-			else "Integration user already exists. Rotate/generate a new API secret manually if needed."
-		),
+		"url": frappe.utils.get_url(),
+		"message": "Integration user is ready. Store the credentials securely.",
 	}
+
+
+@frappe.whitelist()
+def get_integration_credentials(company: str | None = None, rotate: int | bool = 0) -> dict:
+	"""Return the site integration credentials; Administrator/System Manager only."""
+	user = frappe.session.user
+	if user != "Administrator" and "System Manager" not in frappe.get_roles(user):
+		frappe.throw(
+			_("Only an administrator can view or rotate integration credentials."),
+			frappe.PermissionError,
+		)
+	return ensure_integration_user(company=company, rotate=cint(rotate))

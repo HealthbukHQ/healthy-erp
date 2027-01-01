@@ -296,6 +296,7 @@ sqlite_search = ["erpnext.stock.doctype.item.item_search.ItemSearch"]
 doc_events = {
 	"*": {
 		"validate": [
+			"erpnext.cashbuk_setup.validate_integration_id_uniqueness",
 			"erpnext.support.doctype.service_level_agreement.service_level_agreement.apply",
 			"erpnext.setup.doctype.transaction_deletion_record.transaction_deletion_record.check_for_running_deletion_job",
 			"erpnext.stock.doctype.company_restriction.company_restriction.validate_transaction_company",
