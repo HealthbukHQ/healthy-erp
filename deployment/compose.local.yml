@@ -1,0 +1,149 @@
+# CashBuk local overrides for the upstream frappe_docker stack.
+# Used by the deployment scripts together with frappe_docker/pwd.yml:
+#
+#   docker compose --project-directory <frappe_docker> --env-file deployment/.env ^
+#       -f <frappe_docker>/pwd.yml -f deployment/compose.local.yml up -d
+#
+# (or simply: deployment\cashbuk-up.ps1 / deployment/cashbuk-compose.sh up -d)
+#
+# What this does:
+#  1. Runs ERPNext v17 (develop image) so it matches the healthy-erp repo.
+#  2. Mounts your local fork over the erpnext app -> your code is live in the containers.
+#  3. restart: unless-stopped -> the stack comes back by itself after a restart
+#     (as soon as Docker is running). The `!reset` removes pwd.yml's swarm-style
+#     restart policy, which otherwise takes precedence.
+#  4. Publishes the port configured in .env (CASHBUK_PORT, default 8080).
+#  5. Makes create-site fail loudly instead of silently continuing.
+#
+# Settings come from deployment/.env:
+#   CASHBUK_PORT=8080
+#   CASHBUK_APP_PATH=../healthy-erp
+#
+# Data stays in the named volumes from pwd.yml (sites, db-data, logs, redis-queue-data).
+# NEVER run `docker compose ... down -v`, that deletes the volumes (and your data).
+
+x-app-mount: &app-mount "${CASHBUK_APP_PATH:-../healthy-erp}:/home/frappe/frappe-bench/apps/erpnext"
+x-cashbuk-env: &cashbuk-env
+  CASHBUK_DEPLOYMENT_MODE: "${CASHBUK_DEPLOYMENT_MODE:-cloud}"
+
+services:
+  backend:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    environment:
+      # the mounted repo is owned by the Windows host, not by uid 1000
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *cashbuk-env
+    volumes:
+      - *app-mount
+      - erpnext-node-modules:/home/frappe/frappe-bench/apps/erpnext/node_modules
+      - erpnext-banking-node-modules:/home/frappe/frappe-bench/apps/erpnext/banking/node_modules
+      - erpnext-islands-node-modules:/home/frappe/frappe-bench/apps/erpnext/islands/node_modules
+
+  queue-long:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    environment:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *cashbuk-env
+    volumes:
+      - *app-mount
+
+  queue-short:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    environment:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *cashbuk-env
+    volumes:
+      - *app-mount
+
+  scheduler:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    environment:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+      <<: *cashbuk-env
+    volumes:
+      - *app-mount
+
+  websocket:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+  frontend:
+    image: frappe/erpnext:develop
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+    environment:
+      # Trust X-Forwarded-Proto from cloudflared (or another TLS proxy) so both
+      # nginx's Socket.IO origin check and Frappe's generated URLs use https
+      # through a tunnel. Direct HTTP access (no header) still resolves to http.
+      TRUST_UPSTREAM_FORWARDED_PROTO: "on"
+    volumes:
+      # nginx serves /assets/erpnext from this path; mount the checkout so
+      # rebranded images and built assets are visible without rebuilding the image.
+      - "${CASHBUK_APP_PATH:-../healthy-erp}/erpnext/public:/home/frappe/frappe-bench/apps/erpnext/erpnext/public"
+    ports: !override
+      - "${CASHBUK_PORT:-8080}:8080"
+
+  configurator:
+    image: frappe/erpnext:develop
+
+  create-site:
+    image: frappe/erpnext:develop
+    # -e so a failed `bench new-site` actually fails this container
+    # (pwd.yml uses plain `bash -c`, which hides the error).
+    # The fork MUST be mounted here too: without it the site is installed from
+    # upstream erpnext and boots against CashBuk code that queries columns
+    # the stock schema lacks (e.g. Company.is_platform_facility -> the site
+    # 500s with SessionBootFailed until a migrate runs).
+    environment:
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: safe.directory
+      GIT_CONFIG_VALUE_0: /home/frappe/frappe-bench/apps/erpnext
+    volumes:
+      - *app-mount
+      - erpnext-node-modules:/home/frappe/frappe-bench/apps/erpnext/node_modules
+      - erpnext-banking-node-modules:/home/frappe/frappe-bench/apps/erpnext/banking/node_modules
+      - erpnext-islands-node-modules:/home/frappe/frappe-bench/apps/erpnext/islands/node_modules
+    entrypoint: ["bash", "-ec"]
+
+  db:
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+  redis-cache:
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+  redis-queue:
+    restart: unless-stopped
+    deploy:
+      restart_policy: !reset
+
+volumes:
+  erpnext-node-modules:
+  erpnext-banking-node-modules:
+  erpnext-islands-node-modules:

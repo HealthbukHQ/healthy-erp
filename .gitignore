@@ -26,3 +26,7 @@ erpnext/www/banking.html
 
 # Studio app builds
 erpnext/public/app_builds
+
+# Deployment (local secrets/backups)
+deployment/.env
+deployment/backups/
