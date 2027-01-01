@@ -61,9 +61,10 @@ COMPANY_INTEGRATION_FIELDS = (
 		"fieldtype": "Password",
 		"label": "Integration Secret Key",
 		"insert_after": "integration_public_key",
+		"hidden": 0,
 		"read_only": 1,
 		"no_copy": 1,
-		"description": "Stored encrypted. Use Rotate Keys to generate a new secret.",
+		"description": "Stored encrypted. Use Regenerate Keys to generate a new secret.",
 	},
 )
 
@@ -288,7 +289,7 @@ def ensure_integration_id_fields():
 
 
 def ensure_company_integration_fields():
-	"""Add hidden server-managed integration connection fields on Company."""
+	"""Add/update the CashBuk integration fields on Company."""
 	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 	if not frappe.db.exists("DocType", "Company"):
@@ -308,26 +309,36 @@ def ensure_company_integration_fields():
 			},
 			update_modified=False,
 		)
-		user_field = frappe.db.get_value(
-			"Custom Field", {"dt": "Company", "fieldname": "integration_user"}, "name"
-		)
-		if user_field:
-			frappe.db.set_value(
-				"Custom Field", user_field, "insert_after", "cb_integration_tab", update_modified=False
-			)
 		frappe.clear_cache(doctype="Company")
 
-	meta = frappe.get_meta("Company")
-	fields = []
 	for spec in COMPANY_INTEGRATION_FIELDS:
-		if meta.get_field(spec["fieldname"]):
+		meta = frappe.get_meta("Company", cached=False)
+		existing = frappe.db.get_value(
+			"Custom Field", {"dt": "Company", "fieldname": spec["fieldname"]}, "name"
+		)
+		if existing:
+			updates = {}
+			for key, value in spec.items():
+				if key == "fieldname":
+					continue
+				if frappe.db.get_value("Custom Field", existing, key) != value:
+					updates[key] = value
+			if updates:
+				frappe.db.set_value("Custom Field", existing, updates, update_modified=False)
+				frappe.clear_cache(doctype="Company")
 			continue
+
 		field = dict(spec)
 		if not meta.get_field(field.get("insert_after")):
 			field["insert_after"] = "company_name" if meta.get_field("company_name") else None
-		fields.append(field)
-	if fields:
-		create_custom_fields({"Company": fields}, ignore_validate=True)
+		create_custom_fields({"Company": [field]}, ignore_validate=True)
+		frappe.clear_cache(doctype="Company")
+
+	frappe.clear_cache(doctype="Company")
+	try:
+		frappe.reload_doctype("Company", force=True)
+	except Exception:
+		pass
 
 
 # ---------------------------------------------------------------------------
