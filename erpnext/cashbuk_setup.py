@@ -295,6 +295,8 @@ def ensure_company_integration_fields():
 	if not frappe.db.exists("DocType", "Company"):
 		return
 
+	changed = False
+
 	# migrate earlier section break to a dedicated tab
 	old = frappe.db.get_value("Custom Field", {"dt": "Company", "fieldname": "cb_integration_section"}, "name")
 	if old:
@@ -309,7 +311,7 @@ def ensure_company_integration_fields():
 			},
 			update_modified=False,
 		)
-		frappe.clear_cache(doctype="Company")
+		changed = True
 
 	for spec in COMPANY_INTEGRATION_FIELDS:
 		meta = frappe.get_meta("Company", cached=False)
@@ -325,20 +327,17 @@ def ensure_company_integration_fields():
 					updates[key] = value
 			if updates:
 				frappe.db.set_value("Custom Field", existing, updates, update_modified=False)
-				frappe.clear_cache(doctype="Company")
+				changed = True
 			continue
 
 		field = dict(spec)
 		if not meta.get_field(field.get("insert_after")):
 			field["insert_after"] = "company_name" if meta.get_field("company_name") else None
 		create_custom_fields({"Company": [field]}, ignore_validate=True)
-		frappe.clear_cache(doctype="Company")
+		changed = True
 
-	frappe.clear_cache(doctype="Company")
-	try:
-		frappe.reload_doctype("Company", force=True)
-	except Exception:
-		pass
+	if changed:
+		frappe.clear_cache(doctype="Company")
 
 
 # ---------------------------------------------------------------------------
@@ -1154,8 +1153,25 @@ def _store_company_integration_credentials(
 ):
 	from frappe.utils.password import set_encrypted_password
 
-	set_encrypted_password("Company", company, api_secret, "integration_secret_key")
 	masked_secret = "*" * len(api_secret or "")
+	current = (
+		frappe.db.get_value(
+			"Company",
+			company,
+			["integration_user", "integration_email", "integration_public_key", "integration_secret_key"],
+			as_dict=True,
+		)
+		or {}
+	)
+	if (
+		current.get("integration_user") == user
+		and current.get("integration_email") == email
+		and current.get("integration_public_key") == api_key
+		and (current.get("integration_secret_key") or None) == (masked_secret or None)
+	):
+		return
+
+	set_encrypted_password("Company", company, api_secret, "integration_secret_key")
 	frappe.db.set_value(
 		"Company",
 		company,
