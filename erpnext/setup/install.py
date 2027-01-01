@@ -51,11 +51,19 @@ def after_install():
 	update_pegged_currencies()
 	set_default_print_formats()
 	toggle_hidden_fields()
+	setup_cashbuk_defaults()
 	# nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit -- after_install
 	frappe.db.commit()
 
 	if "payments" in frappe.get_installed_apps():
 		frappe.get_attr("payments.utils.make_payments_erpnext_custom_fields")()
+
+
+def setup_cashbuk_defaults():
+	"""Create CashBuk single-facility bootstrap masters (idempotent)."""
+	from erpnext.cashbuk_setup import after_install as ensure_cashbuk_setup
+
+	ensure_cashbuk_setup()
 
 
 def grant_address_read_to_accounts_manager():

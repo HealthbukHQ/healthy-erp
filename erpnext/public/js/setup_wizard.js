@@ -337,6 +337,77 @@ erpnext.setup.slides_settings = [
 			coa_tree.load_children(coa_tree.root_node, true); // expand all node trigger
 		},
 	},
+	{
+		name: "cashbuk_defaults",
+		title: __("CashBuk defaults"),
+		help: __(
+			"These records are created for this facility. You can rename the default customer and vendor now; service items and modes of payment are created automatically."
+		),
+		fields: [
+			{
+				fieldname: "cashbuk_cash_patient_name",
+				label: __("Cash Patient Name"),
+				fieldtype: "Data",
+				reqd: 1,
+			},
+			{ fieldtype: "Column Break" },
+			{
+				fieldname: "cashbuk_refund_vendor_name",
+				label: __("Refund Vendor Name"),
+				fieldtype: "Data",
+				reqd: 1,
+			},
+			{ fieldtype: "Section Break", label: __("Created automatically") },
+			{
+				fieldname: "cashbuk_defaults_info",
+				fieldtype: "HTML",
+			},
+		],
+
+		onload: function (slide) {
+			if (!slide.get_value("cashbuk_cash_patient_name")) {
+				slide.get_field("cashbuk_cash_patient_name").set_value("Cash Patient");
+			}
+			if (!slide.get_value("cashbuk_refund_vendor_name")) {
+				slide.get_field("cashbuk_refund_vendor_name").set_value("HealthBuk Refund Vendor");
+			}
+
+			const serviceItems = [
+				"General Bill",
+				"Medication Bill",
+				"Lab Bill",
+				"Radiology Bill",
+				"Deposit",
+				"Debt Recovery",
+				"Refund (purchase/expense item)",
+			];
+			const modes = ["Cash (Cash)", "Bank (Bank)", "Mobile Money (Bank)", "Cheque (Bank)"];
+			const html = `
+				<div class="frappe-control" style="margin-top: 8px;">
+					<p class="text-muted" style="margin-bottom: 8px;">
+						${__("These masters are provisioned during setup and kept idempotent on migrate.")}
+					</p>
+					<div class="row">
+						<div class="col-sm-6">
+							<label class="control-label">${__("Service Items / Categories")}</label>
+							<ul>${serviceItems.map((item) => `<li>${frappe.utils.escape_html(item)}</li>`).join("")}</ul>
+						</div>
+						<div class="col-sm-6">
+							<label class="control-label">${__("Modes of Payment")}</label>
+							<ul>${modes.map((item) => `<li>${frappe.utils.escape_html(item)}</li>`).join("")}</ul>
+							<label class="control-label" style="margin-top: 8px;">${__("Also created")}</label>
+							<ul>
+								<li>${__("integration_id custom fields for sync documents/masters")}</li>
+								<li>${__("Mode of Payment Account rows for the company")}</li>
+								<li>${__("UOM: Nos, Item Groups: All Item Groups / Products / service categories")}</li>
+							</ul>
+						</div>
+					</div>
+				</div>
+			`;
+			slide.get_field("cashbuk_defaults_info").$wrapper.html(html);
+		},
+	},
 ];
 
 // Modules pre-selected on the persona slide based on the chosen industry.
