@@ -396,7 +396,7 @@ erpnext.setup.slides_settings = [
 						${__("These masters are used for integration purposes only and are kept idempotent on migrate.")}
 					</p>
 					<p class="text-muted" style="margin-bottom: 12px;">
-						${__("Expected integration user email (created by backend bootstrap when enabled):")}
+						${__("Integration user email:")}
 						<code>${frappe.utils.escape_html(integrationEmail)}</code>
 					</p>
 					<div class="row">
@@ -407,12 +407,6 @@ erpnext.setup.slides_settings = [
 						<div class="col-sm-6">
 							<label class="control-label">${__("Modes of Payment")}</label>
 							<ul>${modes.map((item) => `<li>${frappe.utils.escape_html(item)}</li>`).join("")}</ul>
-							<label class="control-label" style="margin-top: 8px;">${__("Also created")}</label>
-							<ul>
-								<li>${__("integration_id custom fields for sync documents/masters")}</li>
-								<li>${__("Mode of Payment Account rows for the company")}</li>
-								<li>${__("UOM: Nos, Item Groups: All Item Groups / Products / service categories")}</li>
-							</ul>
 						</div>
 					</div>
 				</div>
