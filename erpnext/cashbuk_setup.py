@@ -50,7 +50,7 @@ MODES_OF_PAYMENT = (
 CASH_PATIENT_NAME = "Cash Patient"
 REFUND_VENDOR_NAME = "HealthBuk Refund Vendor"
 
-INTEGRATION_USER_DOMAIN = "healthbuk.local"
+INTEGRATION_USER_DOMAIN = "cashbuk.com"
 DEFAULT_INTEGRATION_ROLES = (
 	"Accounts Manager",
 	"Sales Manager",

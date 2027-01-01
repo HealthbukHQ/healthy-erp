@@ -341,7 +341,7 @@ erpnext.setup.slides_settings = [
 		name: "cashbuk_defaults",
 		title: __("CashBuk defaults"),
 		help: __(
-			"These records are created for this facility. You can rename the default customer and vendor now; service items and modes of payment are created automatically."
+			"These records are created for CashBuk/HealthManager integration only. You can rename the default customer and vendor now; service items and modes of payment are created automatically."
 		),
 		fields: [
 			{
@@ -382,10 +382,22 @@ erpnext.setup.slides_settings = [
 				"Refund (purchase/expense item)",
 			];
 			const modes = ["Cash (Cash)", "Bank (Bank)", "Mobile Money (Bank)", "Cheque (Bank)"];
+			const abbr = (frappe.wizard.values.company_abbr || frappe.wizard.values.company_name || "facility")
+				.toString()
+				.trim()
+				.toLowerCase()
+				.replace(/[^a-z0-9-]+/g, "-")
+				.replace(/-{2,}/g, "-")
+				.replace(/^-|-$/g, "") || "facility";
+			const integrationEmail = `${abbr}-integration@cashbuk.com`;
 			const html = `
 				<div class="frappe-control" style="margin-top: 8px;">
 					<p class="text-muted" style="margin-bottom: 8px;">
-						${__("These masters are provisioned during setup and kept idempotent on migrate.")}
+						${__("These masters are used for integration purposes only and are kept idempotent on migrate.")}
+					</p>
+					<p class="text-muted" style="margin-bottom: 12px;">
+						${__("Expected integration user email (created by backend bootstrap when enabled):")}
+						<code>${frappe.utils.escape_html(integrationEmail)}</code>
 					</p>
 					<div class="row">
 						<div class="col-sm-6">
