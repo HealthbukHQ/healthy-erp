@@ -1,0 +1,63 @@
+{% from "templates/includes/login/cashbuk_auth.html" import brand_panel %}
+{% extends "templates/web.html" %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+
+{% block title %}{{ _("Complete Sign Up") }}{% endblock %}
+
+{% block head_include %}
+{{ include_style('login.bundle.css') }}
+<link rel="stylesheet" href="/assets/erpnext/css/cashbuk-auth.css?v={{ build_version }}">
+{% endblock %}
+
+{% block page_content %}
+<div class="hb-auth">
+	{{ brand_panel() }}
+
+	<div class="hb-auth-main">
+		<a class="hb-auth-mobile-brand" href="/">
+			<img src="/assets/erpnext/images/cashbuk-logo.png" alt="" width="36" height="36">
+			<span>{{ _("CashBuk") }}</span>
+		</a>
+
+		<div class="hb-auth-panels">
+			<div class="login-content page-card flex flex-col gap-5">
+				<div class="page-card-head flex flex-col items-start gap-4 text-left">
+					<div class="page-card-head-text flex flex-col gap-1.5 w-full">
+						<span class="hb-auth-card-eyebrow">{{ _("Almost there") }}</span>
+						<h1 class="hb-auth-title text-3xl-bold text-ink-gray-9 w-full mt-0 mb-0">{{ _("One Last Step") }}</h1>
+						<p class="page-card-subtitle hb-auth-subtitle text-p-base text-ink-gray-6 mb-0">{{ _("Tell us your name to finish setting up your account.") }}</p>
+					</div>
+				</div>
+				<form class="form-signin flex flex-col gap-6" role="form" method="POST"
+					action="/api/method/frappe.templates.pages.login.login_oauth_user">
+					<input type="hidden" name="key" value="{{ frappe.form_dict.key | e }}">
+					<div class="page-card-body flex flex-col gap-4">
+						<div class="form-group flex flex-col items-start gap-1.5 mb-0">
+							<label class="text-base text-ink-gray-5 w-full mb-0" for="email_id">{{ _("Email Address") }}</label>
+							<input type="email" name="email_id" id="email_id"
+								class="form-control" placeholder="{{ _('jane@example.com') }}" required autofocus>
+						</div>
+						<div class="form-group flex flex-col items-start gap-1.5 mb-0">
+							<label class="text-base text-ink-gray-5 w-full mb-0" for="first_name">{{ _("First Name") }}</label>
+							<input name="first_name" id="first_name"
+								class="form-control" placeholder="{{ _('Jane') }}" required>
+						</div>
+						<div class="form-group flex flex-col items-start gap-1.5 mb-0">
+							<label class="text-base text-ink-gray-5 w-full mb-0" for="last_name">{{ _("Last Name") }}</label>
+							<input name="last_name" id="last_name"
+								class="form-control" placeholder="{{ _('Doe') }}">
+						</div>
+					</div>
+					<div class="page-card-actions flex flex-col gap-3">
+						<button class="es-button mt-2 btn-complete-signup w-full" data-variant="solid" type="submit">{{ _("Complete") }}</button>
+					</div>
+				</form>
+			</div>
+		</div>
+
+		<p class="hb-auth-footnote">{{ _("Protected access — contact your facility administrator if you need help signing in.") }}</p>
+	</div>
+</div>
+{% endblock %}

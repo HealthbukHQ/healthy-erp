@@ -1,0 +1,33 @@
+/* CashBuk: bounce the logo on the desk loading screen. */
+@keyframes cashbuk-splash-bounce {
+	0%,
+	100% {
+		transform: translateY(0);
+	}
+	50% {
+		transform: translateY(-12px);
+	}
+}
+
+.centered.splash {
+	position: fixed;
+	inset: 0;
+	transform: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background-color: #fff;
+	z-index: 1050;
+}
+
+.splash img {
+	animation: cashbuk-splash-bounce 1.2s ease-in-out infinite;
+	transform-origin: center;
+	will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.splash img {
+		animation: none;
+	}
+}

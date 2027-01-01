@@ -1,22 +1,22 @@
 app_name = "erpnext"
-app_title = "ERPNext"
+app_title = "CashBuk"
 app_publisher = "Frappe Technologies Pvt. Ltd."
-app_description = """ERP made simple"""
-app_icon = "fa fa-th"
-app_color = "#e74c3c"
+app_description = """CashBuk - healthcare management for hospitals and clinics"""
+app_icon = "fa fa-heart-pulse"
+app_color = "#5b2c83"
 app_email = "hello@frappe.io"
 app_license = "GNU General Public License (v3)"
 source_link = "https://github.com/frappe/erpnext"
-app_logo_url = "/assets/erpnext/images/erpnext-logo.svg"
+app_logo_url = "/assets/erpnext/images/cashbuk-logo.png?v=cashbuk1"
 app_home = "/desk/home"
 
 add_to_apps_screen = [
 	{
 		"name": app_name,
-		"logo": "/assets/erpnext/images/erpnext-logo.svg",
-		"title": app_title,
+		"logo": "/assets/erpnext/images/cashbuk-logo.png?v=cashbuk1",
+		"title": "CashBuk",
 		"route": app_home,
-		"setup_wizard_text": "Let's give your business a home.",
+		"setup_wizard_text": "Let's set up CashBuk for your facility.",
 		"has_permission": "erpnext.check_app_permission",
 		"sequence_id": 1,
 	}
@@ -47,8 +47,8 @@ code_only_modules = {
 
 develop_version = "17.x.x-develop"
 
-app_include_js = "erpnext.bundle.js"
-app_include_css = "erpnext.bundle.css"
+app_include_js = ["erpnext.bundle.js", "/assets/erpnext/js/cashbuk_version.js"]
+app_include_css = ["erpnext.bundle.css", "/assets/erpnext/css/cashbuk-splash.css"]
 web_include_css = "erpnext-web.bundle.css"
 email_css = "email_erpnext.bundle.css"
 
@@ -115,7 +115,10 @@ after_app_uninstall = "erpnext.setup.install.after_app_uninstall"
 # tests still use emails as user IDs
 email_as_user_id_in_tests = True
 
-after_migrate = "erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions"
+after_migrate = [
+	"erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions",
+	"erpnext.setup.install.apply_cashbuk_branding",
+]
 
 before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
 
@@ -173,8 +176,8 @@ calendars = ["Task", "Work Order", "Sales Order", "Holiday List", "ToDo"]
 website_generators = ["BOM", "Sales Partner"]
 
 website_context = {
-	"favicon": "/assets/erpnext/images/erpnext-favicon.svg",
-	"splash_image": "/assets/erpnext/images/erpnext-logo.svg",
+	"favicon": "/assets/erpnext/images/cashbuk-favicon.png?v=cashbuk1",
+	"splash_image": "/assets/erpnext/images/cashbuk-favicon.png?v=cashbuk1",
 }
 
 # nosemgrep
@@ -473,13 +476,13 @@ scheduler_events = {
 	],
 }
 
-email_brand_image = "assets/erpnext/images/erpnext-logo.jpg"
+email_brand_image = "assets/erpnext/images/cashbuk-logo.png"
 
 default_mail_footer = """
 	<span>
 		Sent via
 		<a class="text-muted" href="https://frappe.io/erpnext?source=via_email_footer" target="_blank">
-			ERPNext
+			CashBuk
 		</a>
 	</span>
 """

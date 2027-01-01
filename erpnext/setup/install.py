@@ -23,7 +23,7 @@ from erpnext.setup.doctype.incoterm.incoterm import create_incoterms
 from .default_success_action import get_default_success_action
 
 default_mail_footer = """<div style="padding: 7px; text-align: right; color: #888"><small>Sent via
-	<a style="color: #888" href="http://frappe.io/erpnext">ERPNext</a></div>"""
+	<a style="color: #888" href="http://frappe.io/erpnext">CashBuk</a></div>"""
 
 
 def after_install():
@@ -45,6 +45,7 @@ def after_install():
 	add_company_to_session_defaults()
 	add_standard_navbar_items()
 	add_app_name()
+	apply_cashbuk_branding()
 	update_roles()
 	make_default_operations()
 	update_pegged_currencies()
@@ -356,7 +357,35 @@ def add_standard_navbar_items():
 
 
 def add_app_name():
-	frappe.db.set_single_value("System Settings", "app_name", "ERPNext")
+	frappe.db.set_single_value("System Settings", "app_name", "CashBuk")
+
+
+def apply_cashbuk_branding():
+	"""Persist CashBuk branding in site records (safe to run on install/migrate)."""
+	if frappe.db.exists("DocType", "System Settings"):
+		frappe.db.set_single_value("System Settings", "app_name", "CashBuk")
+
+	if frappe.db.exists("DocType", "Website Settings"):
+		ws = frappe.get_single("Website Settings")
+		ws.app_name = "CashBuk"
+		ws.app_logo = "/assets/erpnext/images/cashbuk-logo.png"
+		ws.favicon = "/assets/erpnext/images/cashbuk-favicon.png"
+		ws.flags.ignore_mandatory = True
+		ws.save(ignore_permissions=True)
+
+	if frappe.db.exists("DocType", "Navbar Settings"):
+		frappe.db.set_single_value("Navbar Settings", "app_logo", "/assets/erpnext/images/cashbuk-logo.png")
+
+	# Desktop icon / app icon records (names vary by Frappe version)
+	if frappe.db.exists("DocType", "Desktop Icon"):
+		for name in frappe.get_all("Desktop Icon", filters={"label": "ERPNext"}, pluck="name"):
+			frappe.db.set_value(
+				"Desktop Icon",
+				name,
+				{"label": "CashBuk", "logo_url": "/assets/erpnext/images/cashbuk-logo.png"},
+			)
+		for name in frappe.get_all("Desktop Icon", filters={"label": "ERPNext Settings"}, pluck="name"):
+			frappe.db.set_value("Desktop Icon", name, "label", "CashBuk Settings")
 
 
 def update_roles():
