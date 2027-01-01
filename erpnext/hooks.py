@@ -105,6 +105,7 @@ welcome_email = "erpnext.setup.utils.welcome_email"
 # setup wizard
 setup_wizard_requires = "assets/erpnext/js/setup_wizard.js"
 setup_wizard_stages = "erpnext.setup.setup_wizard.setup_wizard.get_setup_stages"
+setup_wizard_complete = "erpnext.cashbuk_setup.after_setup_wizard"
 
 before_install = "erpnext.setup.utils.validate_payments_compatibility"
 after_install = "erpnext.setup.install.after_install"
@@ -118,6 +119,7 @@ email_as_user_id_in_tests = True
 after_migrate = [
 	"erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions",
 	"erpnext.setup.install.apply_cashbuk_branding",
+	"erpnext.cashbuk_setup.after_migrate",
 ]
 
 before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
@@ -294,6 +296,7 @@ sqlite_search = ["erpnext.stock.doctype.item.item_search.ItemSearch"]
 doc_events = {
 	"*": {
 		"validate": [
+			"erpnext.cashbuk_setup.validate_integration_id_uniqueness",
 			"erpnext.support.doctype.service_level_agreement.service_level_agreement.apply",
 			"erpnext.setup.doctype.transaction_deletion_record.transaction_deletion_record.check_for_running_deletion_job",
 			"erpnext.stock.doctype.company_restriction.company_restriction.validate_transaction_company",
@@ -354,6 +357,7 @@ doc_events = {
 	},
 	"Company": {
 		"after_rename": "erpnext.regional.rename_vat_settings",
+		"on_update": "erpnext.cashbuk_setup.on_company_update",
 	},
 	"Address": {
 		"validate": [

@@ -337,6 +337,83 @@ erpnext.setup.slides_settings = [
 			coa_tree.load_children(coa_tree.root_node, true); // expand all node trigger
 		},
 	},
+	{
+		name: "cashbuk_defaults",
+		title: __("CashBuk defaults"),
+		help: __(
+			"These records are created for CashBuk/HealthManager integration only. You can rename the default customer and vendor now; service items and modes of payment are created automatically."
+		),
+		fields: [
+			{
+				fieldname: "cashbuk_cash_patient_name",
+				label: __("Cash Patient Name"),
+				fieldtype: "Data",
+				reqd: 1,
+			},
+			{ fieldtype: "Column Break" },
+			{
+				fieldname: "cashbuk_refund_vendor_name",
+				label: __("Refund Vendor Name"),
+				fieldtype: "Data",
+				reqd: 1,
+			},
+			{ fieldtype: "Section Break", label: __("Created automatically") },
+			{
+				fieldname: "cashbuk_defaults_info",
+				fieldtype: "HTML",
+			},
+		],
+
+		onload: function (slide) {
+			if (!slide.get_value("cashbuk_cash_patient_name")) {
+				slide.get_field("cashbuk_cash_patient_name").set_value("Cash Patient");
+			}
+			if (!slide.get_value("cashbuk_refund_vendor_name")) {
+				slide.get_field("cashbuk_refund_vendor_name").set_value("HealthBuk Refund Vendor");
+			}
+
+			const serviceItems = [
+				"General Bill",
+				"Medication Bill",
+				"Lab Bill",
+				"Radiology Bill",
+				"Deposit",
+				"Debt Recovery",
+				"Refund (purchase/expense item)",
+			];
+			const modes = ["Cash (Cash)", "Bank (Bank)", "Mobile Money (Bank)", "Cheque (Bank)"];
+			const abbr = (frappe.wizard.values.company_abbr || frappe.wizard.values.company_name || "facility")
+				.toString()
+				.trim()
+				.toLowerCase()
+				.replace(/[^a-z0-9-]+/g, "-")
+				.replace(/-{2,}/g, "-")
+				.replace(/^-|-$/g, "") || "facility";
+			const integrationEmail = `${abbr}-integration@cashbuk.com`;
+			const html = `
+				<div class="frappe-control" style="margin-top: 8px;">
+					<p class="text-muted" style="margin-bottom: 8px;">
+						${__("These masters are used for integration purposes only and are kept idempotent on migrate.")}
+					</p>
+					<p class="text-muted" style="margin-bottom: 12px;">
+						${__("Integration user email:")}
+						<code>${frappe.utils.escape_html(integrationEmail)}</code>
+					</p>
+					<div class="row">
+						<div class="col-sm-6">
+							<label class="control-label">${__("Service Items / Categories")}</label>
+							<ul>${serviceItems.map((item) => `<li>${frappe.utils.escape_html(item)}</li>`).join("")}</ul>
+						</div>
+						<div class="col-sm-6">
+							<label class="control-label">${__("Modes of Payment")}</label>
+							<ul>${modes.map((item) => `<li>${frappe.utils.escape_html(item)}</li>`).join("")}</ul>
+						</div>
+					</div>
+				</div>
+			`;
+			slide.get_field("cashbuk_defaults_info").$wrapper.html(html);
+		},
+	},
 ];
 
 // Modules pre-selected on the persona slide based on the chosen industry.
