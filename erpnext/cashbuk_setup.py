@@ -27,10 +27,17 @@ INTEGRATION_FIELDS = {
 
 COMPANY_INTEGRATION_FIELDS = (
 	{
+		"fieldname": "cb_integration_section",
+		"fieldtype": "Section Break",
+		"label": "CashBuk Integration",
+		"insert_after": "parent_company",
+		"collapsible": 0,
+	},
+	{
 		"fieldname": "integration_user",
 		"fieldtype": "Data",
 		"label": "Integration User",
-		"insert_after": "company_name",
+		"insert_after": "cb_integration_section",
 		"read_only": 1,
 		"no_copy": 1,
 	},
@@ -56,8 +63,8 @@ COMPANY_INTEGRATION_FIELDS = (
 		"label": "Integration Secret Key",
 		"insert_after": "integration_public_key",
 		"read_only": 1,
-		"hidden": 1,
 		"no_copy": 1,
+		"description": "Stored encrypted. Use Rotate Keys to generate a new secret.",
 	},
 )
 

@@ -126,6 +126,7 @@ frappe.ui.form.on("Company", {
 			frm.doc.abbr && frm.set_df_property("abbr", "read_only", 1);
 			disbale_coa_fields(frm);
 			frappe.contacts.render_address_and_contact(frm);
+			erpnext.company.setup_integration_credentials(frm);
 
 			if (frappe.perm.has_perm("Cost Center", 0, "read")) {
 				frm.add_custom_button(
@@ -369,4 +370,149 @@ var disbale_coa_fields = function (frm, bool = true) {
 	frm.set_df_property("create_chart_of_accounts_based_on", "read_only", bool);
 	frm.set_df_property("chart_of_accounts", "read_only", bool);
 	frm.set_df_property("existing_company", "read_only", bool);
+};
+
+erpnext.company.can_manage_integration = function () {
+	return frappe.user.has_role("System Manager") || frappe.session.user === "Administrator";
+};
+
+erpnext.company.copy_integration_value = function (value, label) {
+	if (!value) {
+		frappe.show_alert({ message: __("No {0} to copy.", [label || __("value")]), indicator: "orange" });
+		return;
+	}
+	frappe.utils.copy_to_clipboard(value);
+};
+
+erpnext.company.fetch_integration_credentials = function (frm, rotate) {
+	return frappe.xcall("erpnext.cashbuk_setup.get_integration_credentials", {
+		company: frm.doc.name,
+		rotate: rotate ? 1 : 0,
+	});
+};
+
+erpnext.company.ensure_integration_action_styles = function () {
+	if (document.getElementById("cashbuk-integration-actions-style")) return;
+	$(`<style id="cashbuk-integration-actions-style">
+		.cashbuk-has-actions .control-input-wrapper { position: relative; }
+		.cashbuk-field-actions {
+			position: absolute; top: 3px; right: 6px; display: flex; gap: 2px; z-index: 2;
+		}
+		.cashbuk-field-actions .btn { background: transparent; border: 0; padding: 3px 5px; box-shadow: none; }
+		.cashbuk-has-one-action .control-input input,
+		.cashbuk-has-one-action .control-value { padding-right: 34px !important; }
+		.cashbuk-has-two-actions .control-input input,
+		.cashbuk-has-two-actions .control-value { padding-right: 66px !important; }
+	</style>`).appendTo("head");
+};
+
+erpnext.company.setup_integration_credentials = function (frm) {
+	const publicField = frm.fields_dict.integration_public_key;
+	const secretField = frm.fields_dict.integration_secret_key;
+	if (!publicField || !secretField) return;
+
+	const canManage = erpnext.company.can_manage_integration();
+	erpnext.company.ensure_integration_action_styles();
+
+	const add_field_action = function (fieldname, action, icon, label, countClass) {
+		const field = frm.fields_dict[fieldname];
+		if (!field || !field.$wrapper) return;
+		field.$wrapper.find(`.cashbuk-action-${action}`).remove();
+		let $actions = field.$wrapper.find(".cashbuk-field-actions");
+		if (!$actions.length) {
+			$actions = $('<div class="cashbuk-field-actions"></div>');
+			const $target = field.$wrapper.find(".control-input-wrapper");
+			if (!$target.length) return;
+			$target.append($actions);
+			field.$wrapper.addClass("cashbuk-has-actions");
+		}
+		field.$wrapper.addClass(countClass);
+		const $btn = $(
+			`<button type="button" class="btn btn-xs cashbuk-action-${frappe.utils.escape_html(action)}"
+				title="${frappe.utils.escape_html(label)}" aria-label="${frappe.utils.escape_html(label)}"></button>`
+		);
+		$btn.append(frappe.utils.icon(icon, "sm"));
+		$btn.on("click", function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			handle_action(action);
+		});
+		$actions.append($btn);
+	};
+
+	const handle_action = function (action) {
+		if (action === "copy-public-key") {
+			erpnext.company.copy_integration_value(frm.doc.integration_public_key, __("Public Key"));
+			return;
+		}
+		if (action === "copy-email") {
+			erpnext.company.copy_integration_value(frm.doc.integration_email, __("Integration Email"));
+			return;
+		}
+		if (action === "show-secret-key" || action === "copy-secret-key") {
+			erpnext.company
+				.fetch_integration_credentials(frm, 0)
+				.then((data) => {
+					const secret = data && data.api_secret;
+					if (!secret) {
+						frappe.show_alert({ message: __("No secret key found."), indicator: "orange" });
+						return;
+					}
+					if (action === "copy-secret-key") {
+						erpnext.company.copy_integration_value(secret, __("Secret Key"));
+						return;
+					}
+					frappe.msgprint({
+						title: __("Integration Secret Key"),
+						indicator: "orange",
+						message: `<div style="word-break: break-all;"><code>${frappe.utils.escape_html(secret)}</code></div>`,
+					});
+				})
+				.catch(() => {
+					frappe.show_alert({ message: __("Could not load integration credentials."), indicator: "red" });
+				});
+		}
+	};
+
+	frm.fields_dict.integration_public_key &&
+		add_field_action("integration_public_key", "copy-public-key", "copy", __("Copy Public Key"), "cashbuk-has-one-action");
+	if (frm.fields_dict.integration_email) {
+		add_field_action("integration_email", "copy-email", "copy", __("Copy Email"), "cashbuk-has-one-action");
+	}
+	if (secretField) {
+		add_field_action("integration_secret_key", "show-secret-key", "eye", __("Show Secret Key"), "cashbuk-has-two-actions");
+		add_field_action("integration_secret_key", "copy-secret-key", "copy", __("Copy Secret Key"), "cashbuk-has-two-actions");
+	}
+
+	const rotateLabel = __("Regenerate Keys");
+	if (frm.custom_buttons && frm.custom_buttons[rotateLabel]) {
+		frm.remove_custom_button(rotateLabel);
+	}
+	if (!canManage || frm.is_new()) return;
+
+	frm.add_custom_button(rotateLabel, function () {
+		frappe.confirm(
+			__("Regenerate the integration keys? Existing integrations using the old keys will stop working until updated."),
+			function () {
+				erpnext.company
+					.fetch_integration_credentials(frm, 1)
+					.then((data) => {
+						if (!data) return;
+						frm.set_value("integration_public_key", data.api_key || "");
+						// keep secret masked in form; show the new secret once
+						frm.set_value("integration_secret_key", data.api_secret ? "*".repeat(Math.min(data.api_secret.length, 24)) : "");
+						frappe.msgprint({
+							title: __("Integration Keys Regenerated"),
+							indicator: "green",
+							message: `<p>${__("Copy the new secret key now. It will not be shown again in plain text here.")}</p>
+								<div><strong>${__("Public Key")}:</strong> <code style="word-break:break-all;">${frappe.utils.escape_html(data.api_key || "")}</code></div>
+								<div style="margin-top:8px;"><strong>${__("Secret Key")}:</strong> <code style="word-break:break-all;">${frappe.utils.escape_html(data.api_secret || "")}</code></div>`,
+						});
+					})
+					.catch(() => {
+						frappe.show_alert({ message: __("Could not rotate integration keys."), indicator: "red" });
+					});
+			}
+		);
+	});
 };
