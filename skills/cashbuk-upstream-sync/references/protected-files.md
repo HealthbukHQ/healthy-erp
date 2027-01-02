@@ -116,9 +116,12 @@ Contract rules:
   - `cashbuk-compose.sh`, `cashbuk-refresh.sh` (`--fast`), `cashbuk-migrate.sh`, `cashbuk-build.sh`, `cashbuk-backup.sh`
   - `cashbuk-*.ps1` wrappers, `_compose.ps1`, `setup.ps1`, `setup.sh`, `deploy.sh`
   - `compose.local.yml`, `compose.postgres.yml`, `.env.example`
-  - `native/` (`deploy.sh`, `setup.sh`, `backup.sh`, `refresh.sh`, `provision.sh`)
+- `deployment/native/` (bare-metal Ubuntu + Postgres + nginx + supervisor bench):
+  - `deploy.sh`, `setup.sh`, `backup.sh`, `refresh.sh`, `provision.sh`
+  - `new-site.sh` (creates a site on the shared bench, builds assets, regenerates nginx, issues/reuses SSL, restarts services)
+  - `MULTITENANT-PRODUCTION.md` (one bench, multiple sites over Frappe DNS multitenancy, one Postgres DB per site; site name = hostname)
 - `scripts/refresh-cashbuk-docker.sh`
-- Keep the `cashbuk-` prefix, the `frontend` site name, the Postgres override wiring and the bind mount of this repo at `apps/erpnext`.
+- Keep the `cashbuk-` prefix, the `frontend` site name in the local stack, the Postgres override wiring, the native multi-site deployment path and the bind mount of this repo at `apps/erpnext`.
 - Do not take upstream deployment scripts wholesale. Take upstream fixes, then keep CashBuk names and env.
 
 ## 7. Generated and locked (never hand-merge)
@@ -144,6 +147,6 @@ These exist on the old `main` branch and must not appear on `main-app` unless ex
 - hooks that register tenancy (`permission_query_conditions["*"]` → tenancy, `before_request` → tenancy, `on_session_creation` → tenancy, and so on)
 - Facility roles enforced by request guards, menu gating or per-facility Custom DocPerm overrides
 
-CashBuk is one site per facility. Each facility has its own site, so ERPNext's standard permissions apply. Do not add multitenancy back into a sync.
+CashBuk is one site per facility. Each facility has its own site, so ERPNext's standard permissions apply. Native production hosts multiple facilities as separate sites on one bench using Frappe's DNS multitenancy (separate site folders and Postgres DBs); that is deployment-level isolation, not the removed app-level HealthBuk tenancy. Do not add the old HealthBuk tenancy code back into a sync.
 
 The script checks for these files on both refs.

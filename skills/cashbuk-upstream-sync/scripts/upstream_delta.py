@@ -155,6 +155,8 @@ MARKERS = (
 	("erpnext/public/css/cashbuk-splash.css", None, "splash CSS asset"),
 	("erpnext/public/js/cashbuk_version.js", None, "version JS asset"),
 	("erpnext/templates/includes/login/cashbuk_auth.html", None, "auth template"),
+	("deployment/native/new-site.sh", None, "native new-site script"),
+	("deployment/native/MULTITENANT-PRODUCTION.md", None, "native multi-tenant production guide"),
 )
 
 # Removed HealthBuk tenancy line. Must not exist on this branch unless explicitly requested.

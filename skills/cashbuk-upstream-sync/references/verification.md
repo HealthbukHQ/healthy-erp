@@ -2,7 +2,9 @@
 
 Run these before you mark the sync ready. Run the static checks on the working tree, then the runtime checks on a running stack.
 
-Site: `frontend`. Compose wrapper: `deployment/cashbuk-compose.sh` (bash; on Windows run it from WSL or Git Bash). Backend service: `backend`. Bench path inside the container: `/home/frappe/frappe-bench`.
+Local stack site: `frontend`. Compose wrapper: `deployment/cashbuk-compose.sh` (bash; on Windows run it from WSL or Git Bash). Backend service: `backend`. Bench path inside the container: `/home/frappe/frappe-bench`.
+
+Native production stack (see `deployment/native/MULTITENANT-PRODUCTION.md`) is one bench with multiple sites (site name = hostname, one Postgres DB per site). Its equivalent commands run from the bench as the `frappe` user: `bench --site all migrate`, `bench build --app erpnext`, `bench --site all clear-cache`, `sudo supervisorctl restart all`. Create new client sites with `deployment/native/new-site.sh <fqdn>`. Use `bench --site <hostname> run-tests ...` when testing a specific production site.
 
 ## 1. Static checks (working tree)
 

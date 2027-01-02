@@ -95,9 +95,10 @@ Merge both sides and keep every CashBuk value listed in `protected-files.md` sec
 
 ## Deployment (`deployment/*`, `scripts/refresh-cashbuk-docker.sh`)
 
-- Keep CashBuk names: `cashbuk-*` scripts, `frontend` site, the Postgres override (`compose.postgres.yml`) and the bind mount of the repo at `apps/erpnext`.
+- Keep CashBuk names: `cashbuk-*` scripts, `frontend` local site, the Postgres override (`compose.postgres.yml`) and the bind mount of the repo at `apps/erpnext`.
+- Keep the native bare-metal production path in `deployment/native/` intact: `new-site.sh` creates a site, build, nginx config and SSL; `MULTITENANT-PRODUCTION.md` documents one bench with one Postgres DB per site (DNS multitenancy, site name = hostname). This is Frappe site isolation, not the removed HealthBuk app-level tenancy.
 - Take upstream fixes to generic logic. Reapply CashBuk env names and paths.
-- Stop and ask if upstream changed compose services, volumes or DB wiring in a conflicting way.
+- Stop and ask if upstream changed compose services, volumes, native provisioning scripts, nginx/supervisor config or DB wiring in a conflicting way.
 
 ## Python and JS from upstream (not CashBuk-owned)
 

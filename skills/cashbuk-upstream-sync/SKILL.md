@@ -20,8 +20,9 @@ This skill is about three things:
 - Current CashBuk line: `main-app`. Default target: `origin/main-app`. Make it configurable with `--target`.
 - Default source: `upstream/develop`. Pin a version branch (for example `upstream/version-16`) with `--source` when you standardize on one.
 - The old `main` branch is the HealthBuk multi-tenant line. It is **not** the base for CashBuk syncs. Its files are listed under "Do not revive".
-- Each facility is one site (`frontend` in the local stack). There is no tenant registry or module gating in this fork.
+- Each facility is one site. Local stack uses site `frontend`. The native production bench uses Frappe's DNS multitenancy (one bench, one Postgres DB per site, site name = hostname), so a single server can host `cb.healthbuk.com`, `client1.cb.healthbuk.com`, and so on. That is infrastructure-level site isolation, not the old HealthBuk app-level tenancy; there is still no tenant registry or module gating.
 - Local stack: Docker Compose through `deployment/cashbuk-compose.sh`, Postgres by default (`deployment/compose.postgres.yml`), repo bind-mounted at `apps/erpnext`.
+- Production stack: bare-metal Ubuntu + Postgres + nginx + supervisor bench documented in `deployment/native/MULTITENANT-PRODUCTION.md`; `deployment/native/new-site.sh` creates a site, build, nginx, SSL and restarts services. Keep that path working during syncs.
 
 ## Non-negotiable rules
 
@@ -34,7 +35,7 @@ This skill is about three things:
 - **Keep license and copyright headers.** Do not remove ERPNext or Frappe legal notices.
 - **Keep MariaDB and Postgres compatible.** Any changed query must run on both. Prefer Frappe Query Builder.
 - **Keep the HealthManager contract.** Method names, argument names, payload keys and `integration_id` idempotency are fixed. Do not rename them in a sync. Bill type is derived server-side (`healthbuk_bill_type`) from synced service items; do not require a HealthManager payload change.
-- **Do not revive HealthBuk tenancy.** Do not add tenancy, module gating, tenant registry or facility-role permission overrides unless the user explicitly asks.
+- **Do not revive HealthBuk tenancy.** Do not add app-level tenancy, module gating, a tenant registry or facility-role permission overrides unless the user explicitly asks. Keep the native one-bench, multi-site deployment (Frappe DNS multitenancy, one DB per site) as documented in `deployment/native/MULTITENANT-PRODUCTION.md`; do not confuse it with the removed HealthBuk tenancy code.
 
 ## Workflow
 
@@ -123,7 +124,7 @@ Stop, report, and wait for the user when:
 - upstream redesigned the setup wizard (stages, first screens, defaults)
 - upstream changed Company or account bootstrap (Company schema, default accounts, Company hooks)
 - upstream changed `hooks.py` in a way that conflicts with a CashBuk value or removes a hook
-- a conflict touches `deployment/*` or the compose and Postgres wiring
+- a conflict touches `deployment/*` or the compose, native bare-metal, nginx/supervisor or Postgres wiring
 - a migration needs to change existing facility data, or a new DocType or field needs a CashBuk decision
 - the merge touches HealthManager code (`cashbuk_setup.py`, `healthbuk_erp_api.py`) in a way that changes a payload, idempotency, bill-type derivation, or Company integration credential behavior
 - the upstream range is unexpectedly large, or it is a Frappe or Python major-version jump
