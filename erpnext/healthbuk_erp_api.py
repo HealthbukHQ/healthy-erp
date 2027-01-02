@@ -21,6 +21,7 @@ from frappe import _
 from frappe.utils import flt, nowdate
 
 from erpnext.cashbuk_setup import (
+	BILL_TYPE_FIELD,
 	CASH_PATIENT_NAME,
 	EXPENSE_CATEGORIES,
 	PRODUCT_ITEM_GROUP,
@@ -28,6 +29,7 @@ from erpnext.cashbuk_setup import (
 	REFUND_VENDOR_NAME,
 	REVENUE_CATEGORIES,
 	ROOT_ITEM_GROUP,
+	derive_bill_type,
 	ensure_company_mode_of_payment_accounts,
 	ensure_facility_erp_setup,
 	ensure_integration_id_fields,
@@ -179,6 +181,7 @@ def _document_summary(doc, company: str | None = None) -> dict:
 		"status": doc.get("status"),
 		"company": doc_company,
 		"integration_id": doc.get("integration_id"),
+		"bill_type": doc.get(BILL_TYPE_FIELD),
 		"item_code": doc.get("item_code") if doc.doctype == "Item" else None,
 		"cost_center_name": doc.get("cost_center_name") if doc.doctype == "Cost Center" else None,
 	}
@@ -362,8 +365,12 @@ def _create_document(doctype: str, payload: dict, submit: bool = True, company: 
 			_prepare_payment_entry_payload(doctype_payload, resolved_company)
 		elif doctype == "Purchase Invoice":
 			_prepare_purchase_invoice_payload(doctype_payload, resolved_company)
+			if not doctype_payload.get(BILL_TYPE_FIELD):
+				doctype_payload[BILL_TYPE_FIELD] = derive_bill_type(doctype_payload.get("items"))
 		elif doctype == "Sales Invoice":
 			_prepare_sales_invoice_payload(doctype_payload, resolved_company)
+			if not doctype_payload.get(BILL_TYPE_FIELD):
+				doctype_payload[BILL_TYPE_FIELD] = derive_bill_type(doctype_payload.get("items"))
 		if not doctype_payload.get("naming_series"):
 			doctype_payload["naming_series"] = NAMING_SERIES_DEFAULTS[doctype]
 
@@ -710,6 +717,7 @@ def _create_adjustment_sales_invoice(original, amount: float, payload: dict, eve
 			"disable_rounded_total": 1,
 			"cost_center": original.get("cost_center") or item.get("cost_center"),
 			"integration_id": _event_doc_id(event_id, "sales-invoice", suffix),
+			BILL_TYPE_FIELD: original.get(BILL_TYPE_FIELD) or derive_bill_type([item]),
 			"remarks": _("HealthBuk bill edit adjustment for {0} ({1})").format(
 				payload.get("original_uniqueid"), event_id
 			),
@@ -752,6 +760,7 @@ def _create_return_sales_invoice(original, amount: float, payload: dict, event_i
 			"return_against": original.name,
 			"cost_center": original.get("cost_center") or item.get("cost_center"),
 			"integration_id": _event_doc_id(event_id, "sales-invoice", suffix),
+			BILL_TYPE_FIELD: original.get(BILL_TYPE_FIELD) or derive_bill_type([item]),
 			"remarks": _("HealthBuk bill reversal/adjustment for {0} ({1})").format(
 				payload.get("original_uniqueid"), event_id
 			),
@@ -797,6 +806,7 @@ def _create_adjustment_purchase_invoice(original, amount: float, payload: dict, 
 			"cost_center": original.get("cost_center") or item.get("cost_center"),
 			"integration_id": _event_doc_id(event_id, "purchase-invoice", suffix),
 			"bill_no": _event_doc_id(event_id, "bill", suffix),
+			BILL_TYPE_FIELD: original.get(BILL_TYPE_FIELD) or derive_bill_type([item]),
 			"remarks": _("HealthBuk refund edit adjustment for {0} ({1})").format(
 				payload.get("original_uniqueid"), event_id
 			),
@@ -840,6 +850,7 @@ def _create_return_purchase_invoice(original, amount: float, payload: dict, even
 			"cost_center": original.get("cost_center") or item.get("cost_center"),
 			"integration_id": _event_doc_id(event_id, "purchase-invoice", suffix),
 			"bill_no": _event_doc_id(event_id, "bill", suffix),
+			BILL_TYPE_FIELD: original.get(BILL_TYPE_FIELD) or derive_bill_type([item]),
 			"remarks": _("HealthBuk refund reversal/adjustment for {0} ({1})").format(
 				payload.get("original_uniqueid"), event_id
 			),
