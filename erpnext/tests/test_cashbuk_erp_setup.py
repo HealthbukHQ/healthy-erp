@@ -25,7 +25,13 @@ from erpnext.cashbuk_setup import (
 	get_site_company,
 	service_item_integration_id,
 )
-from erpnext.healthbuk_erp_api import create_branch, get_lookups
+from erpnext.healthbuk_erp_api import (
+	ALLOWED_DOCTYPES,
+	_find_by_integration_id,
+	create_branch,
+	find_document,
+	get_lookups,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -178,3 +184,27 @@ class TestCashBukErpSetup(ERPNextTestSuite):
 		self.assertEqual(first["name"], second["name"])
 		self.assertEqual(first["company"], self.company)
 		self.assertEqual(first["integration_id"], payload["integration_id"])
+
+	def test_find_branch_by_integration_id(self):
+		credentials = ensure_integration_user(self.company)
+		suffix = uuid.uuid4().hex[:8]
+		payload = {
+			"branch": f"CashBuk Branch {suffix}",
+			"integration_id": f"CASHBUK-BRANCH-{suffix}",
+		}
+		with self.set_user(credentials["user"]):
+			created = create_branch(data=payload)
+			found = find_document(doctype="Branch", integration_id=payload["integration_id"])
+		self.assertTrue(found["found"])
+		self.assertEqual(found["document"]["name"], created["name"])
+		self.assertEqual(found["document"]["company"], self.company)
+
+	def test_integration_id_lookup_uses_valid_company_fields(self):
+		suffix = uuid.uuid4().hex[:8]
+		for doctype in ALLOWED_DOCTYPES:
+			with self.subTest(doctype=doctype):
+				self.assertIsNone(
+					_find_by_integration_id(
+						doctype, f"CASHBUK-MISSING-{doctype}-{suffix}", self.company
+					)
+				)

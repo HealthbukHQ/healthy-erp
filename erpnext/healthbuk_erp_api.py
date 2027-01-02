@@ -162,11 +162,10 @@ def _find_by_integration_id(doctype: str, integration_id: str, company: str) -> 
 			):
 				return row.name
 		return None
-	return frappe.db.get_value(
-		doctype,
-		{"integration_id": integration_id, "company": company},
-		"name",
-	)
+	filters = {"integration_id": integration_id}
+	if frappe.get_meta(doctype).has_field("company"):
+		filters["company"] = company
+	return frappe.db.get_value(doctype, filters, "name")
 
 
 def _document_summary(doc, company: str | None = None) -> dict:
