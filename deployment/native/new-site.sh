@@ -113,6 +113,15 @@ cd "$BENCH_PATH"
 
 setup_nginx_yes() {
     "$BENCH_BIN" setup nginx --yes --logging combined --log_format combined
+
+    # Production nginx must point at the generated bench config; otherwise a stale
+    # copy in /etc/nginx/conf.d silently ignores newly created sites.
+    local target="/etc/nginx/conf.d/frappe-bench.conf"
+    local generated="$BENCH_PATH/config/nginx.conf"
+    if [ ! -L "$target" ] || [ "$(sudo readlink -f "$target" 2>/dev/null || true)" != "$(readlink -f "$generated")" ]; then
+        log "Linking $target -> $generated"
+        sudo ln -sfn "$generated" "$target"
+    fi
 }
 
 log "Bench: $BENCH_PATH"
