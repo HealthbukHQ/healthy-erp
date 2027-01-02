@@ -131,6 +131,7 @@ Stop, report, and wait for the user when:
 
 ## Reference files
 
+- `../cashbuk-upstream-sync-refresh/SKILL.md`: companion skill that audits `main-app` and refreshes this skill's `PROTECTED`, `STOP_AND_ASK`, `MARKERS` and protected-files inventory when new CashBuk files or heavy customizations land
 - `references/protected-files.md`: the inventory of CashBuk-owned files and values, verified against `main-app`
 - `references/conflict-playbook.md`: file-by-file resolution rules and stop conditions
 - `references/verification.md`: static checks, migrate, build, tests, runtime smoke, and HealthManager token checks

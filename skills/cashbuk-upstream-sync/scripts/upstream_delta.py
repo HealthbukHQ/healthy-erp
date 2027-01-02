@@ -44,6 +44,14 @@ PROTECTED = (
 	"erpnext/tests/test_cashbuk_erp_setup.py",
 	"deployment/*",
 	"scripts/refresh-cashbuk-docker.sh",
+	".github/workflows/deploy-aws.yml",
+	".github/workflows/deploy-docker.yml",
+	".gitignore",
+	"erpnext/patches.txt",
+	"erpnext/patches/v17_0/backfill_cashbuk_bill_type.py",
+	"erpnext/public/js/setup_wizard.js",
+	"skills/cashbuk-upstream-sync-refresh/*",
+	"skills/cashbuk-upstream-sync/*",
 )
 
 # Upstream-owned paths where a conflict means a human decision, not a mechanical resolution.
@@ -62,6 +70,7 @@ STOP_AND_ASK = (
 	"erpnext/cashbuk_setup.py",
 	"erpnext/healthbuk_erp_api.py",
 	"deployment/*",
+	"erpnext/tests/test_cashbuk_erp_setup.py",
 )
 
 GROUP_RULES = (
@@ -157,6 +166,15 @@ MARKERS = (
 	("erpnext/templates/includes/login/cashbuk_auth.html", None, "auth template"),
 	("deployment/native/new-site.sh", None, "native new-site script"),
 	("deployment/native/MULTITENANT-PRODUCTION.md", None, "native multi-tenant production guide"),
+	(".github/workflows/deploy-aws.yml", None, "deploy-aws.yml (CashBuk)"),
+	(".github/workflows/deploy-docker.yml", None, "deploy-docker.yml (CashBuk)"),
+	("skills/cashbuk-upstream-sync-refresh/SKILL.md", None, "SKILL.md (CashBuk)"),
+	("skills/cashbuk-upstream-sync-refresh/scripts/refresh_sync_skill.py", None, "refresh_sync_skill.py (CashBuk)"),
+	("skills/cashbuk-upstream-sync/SKILL.md", None, "SKILL.md (CashBuk)"),
+	("skills/cashbuk-upstream-sync/references/conflict-playbook.md", None, "conflict-playbook.md (CashBuk)"),
+	("skills/cashbuk-upstream-sync/references/protected-files.md", None, "protected-files.md (CashBuk)"),
+	("skills/cashbuk-upstream-sync/references/verification.md", None, "verification.md (CashBuk)"),
+	("skills/cashbuk-upstream-sync/scripts/upstream_delta.py", None, "upstream_delta.py (CashBuk)"),
 )
 
 # Removed HealthBuk tenancy line. Must not exist on this branch unless explicitly requested.

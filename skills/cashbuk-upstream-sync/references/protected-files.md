@@ -1,6 +1,6 @@
 # Protected CashBuk files
 
-Paths verified on `main-app`. These are the files an upstream ERPNext merge can overwrite or silently un-brand. `scripts/upstream_delta.py` flags the `PROTECTED` and `STOP-AND-ASK` subsets; keep both lists in sync when you add a file.
+Paths verified on `main-app`. These are the files an upstream ERPNext merge can overwrite or silently un-brand. `scripts/upstream_delta.py` flags the `PROTECTED` and `STOP-AND-ASK` subsets; keep both lists in sync when you add a file. Run the `cashbuk-upstream-sync-refresh` skill after new CashBuk files or heavy customizations land on `main-app`.
 
 Some names differ from older notes. Use the names below, not the ones in the older HealthBuk skill:
 
@@ -150,3 +150,38 @@ These exist on the old `main` branch and must not appear on `main-app` unless ex
 CashBuk is one site per facility. Each facility has its own site, so ERPNext's standard permissions apply. Native production hosts multiple facilities as separate sites on one bench using Frappe's DNS multitenancy (separate site folders and Postgres DBs); that is deployment-level isolation, not the removed app-level HealthBuk tenancy. Do not add the old HealthBuk tenancy code back into a sync.
 
 The script checks for these files on both refs.
+
+<!-- cashbuk-sync-refresh:start -->
+## Auto-tracked CashBuk paths
+
+Detected against the upstream merge-base by the `cashbuk-upstream-sync-refresh` skill.
+Keep these listed when new CashBuk files or heavy customizations land.
+
+| Path | Change | Fork diff | Review |
+| --- | --- | --- | --- |
+| `.github/workflows/deploy-aws.yml` | A | +85/-0 | PROTECTED, fork-only |
+| `.github/workflows/deploy-docker.yml` | A | +85/-0 | PROTECTED, fork-only |
+| `.gitignore` | M | +4/-0 | PROTECTED |
+| `deployment/INSTALLATION-LINUX.md` | A | +272/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/INSTALLATION-WINDOWS.md` | A | +224/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/README.md` | A | +127/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-autostart.ps1` | A | +76/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-backup.ps1` | A | +14/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-build.ps1` | A | +10/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-down.ps1` | A | +6/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-migrate.ps1` | A | +7/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-refresh.ps1` | A | +18/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-restart.ps1` | A | +8/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-set-url.ps1` | A | +105/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-status.ps1` | A | +4/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-up.ps1` | A | +18/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/cashbuk-wsl-start.ps1` | A | +5/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/docker-production/README.md` | A | +165/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/docker-production/compose.prod.yml` | A | +28/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `deployment/native/README.md` | A | +200/-0 | PROTECTED, STOP-AND-ASK, fork-only |
+| `skills/cashbuk-upstream-sync-refresh/SKILL.md` | A | +114/-0 | PROTECTED, fork-only |
+| `skills/cashbuk-upstream-sync-refresh/scripts/refresh_sync_skill.py` | A | +553/-0 | PROTECTED, fork-only |
+| `skills/cashbuk-upstream-sync/SKILL.md` | A | +138/-0 | PROTECTED, fork-only |
+| `skills/cashbuk-upstream-sync/references/conflict-playbook.md` | A | +114/-0 | PROTECTED, fork-only |
+| `skills/cashbuk-upstream-sync/references/verification.md` | A | +153/-0 | PROTECTED, fork-only |
+<!-- cashbuk-sync-refresh:end -->
