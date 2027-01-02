@@ -7,6 +7,9 @@ import frappe
 from frappe.utils.password import get_decrypted_password
 
 from erpnext.cashbuk_setup import (
+	BILL_TYPE_DOCTYPES,
+	BILL_TYPE_FIELD,
+	BILL_TYPE_OPTIONS,
 	CASH_PATIENT_NAME,
 	EXPENSE_CATEGORIES,
 	INTEGRATION_FIELDS,
@@ -16,6 +19,8 @@ from erpnext.cashbuk_setup import (
 	REFUND_VENDOR_NAME,
 	REVENUE_CATEGORIES,
 	SERVICE_ITEM_CATEGORIES,
+	backfill_bill_types,
+	derive_bill_type,
 	ensure_company_setup,
 	ensure_integration_user,
 	ensure_shared_setup,
@@ -25,7 +30,15 @@ from erpnext.cashbuk_setup import (
 	get_site_company,
 	service_item_integration_id,
 )
-from erpnext.healthbuk_erp_api import create_branch, get_lookups
+from erpnext.healthbuk_erp_api import (
+	ALLOWED_DOCTYPES,
+	_find_by_integration_id,
+	create_branch,
+	create_purchase_invoice,
+	create_sales_invoice,
+	find_document,
+	get_lookups,
+)
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -46,6 +59,83 @@ class TestCashBukErpSetup(ERPNextTestSuite):
 			self.assertEqual(field.no_copy, 1)
 			if spec.get("allow_on_submit"):
 				self.assertEqual(field.allow_on_submit, 1)
+
+	def test_bill_type_custom_fields_exist(self):
+		for doctype in BILL_TYPE_DOCTYPES:
+			field = frappe.get_meta(doctype).get_field(BILL_TYPE_FIELD)
+			self.assertIsNotNone(field, f"{BILL_TYPE_FIELD} missing on {doctype}")
+			self.assertEqual(field.fieldtype, "Select")
+			self.assertEqual(field.label, "Bill Type")
+			self.assertEqual(set(field.options.splitlines()), set(BILL_TYPE_OPTIONS))
+			self.assertEqual(field.in_standard_filter, 1)
+			self.assertEqual(field.search_index, 1)
+			self.assertEqual(field.allow_on_submit, 1)
+
+	def test_bill_type_derived_on_invoice_creation(self):
+		credentials = ensure_integration_user(self.company)
+		service_items = {row["category"]: row["name"] for row in get_shared_service_items()}
+		customer = find_facility_party("Customer", CASH_PATIENT_NAME, self.company)
+		supplier = find_facility_party("Supplier", REFUND_VENDOR_NAME, self.company)
+		suffix = uuid.uuid4().hex[:8]
+		with self.set_user(credentials["user"]):
+			sales = create_sales_invoice(
+				data={
+					"integration_id": f"CASHBUK-SINV-{suffix}",
+					"customer": customer,
+					"posting_date": frappe.utils.nowdate(),
+					"items": [{"item_code": service_items["Lab Bill"], "qty": 1, "rate": 50}],
+				}
+			)
+			purchase = create_purchase_invoice(
+				data={
+					"integration_id": f"CASHBUK-PINV-{suffix}",
+					"supplier": supplier,
+					"posting_date": frappe.utils.nowdate(),
+					"items": [{"item_code": service_items["Refund"], "qty": 1, "rate": 20}],
+				}
+			)
+			found = find_document(
+				doctype="Sales Invoice", integration_id=f"CASHBUK-SINV-{suffix}"
+			)
+		self.assertEqual(sales["bill_type"], "Lab Bill")
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", sales["name"], BILL_TYPE_FIELD), "Lab Bill"
+		)
+		self.assertEqual(purchase["bill_type"], "Refund")
+		self.assertEqual(
+			frappe.db.get_value("Purchase Invoice", purchase["name"], BILL_TYPE_FIELD), "Refund"
+		)
+		self.assertTrue(found["found"])
+		self.assertEqual(found["document"]["bill_type"], "Lab Bill")
+		self.assertEqual(
+			derive_bill_type(
+				[
+					{"item_code": service_items["General Bill"]},
+					{"item_code": service_items["Medication Bill"]},
+				]
+			),
+			"Mixed",
+		)
+
+	def test_backfill_bill_types_on_existing_invoices(self):
+		credentials = ensure_integration_user(self.company)
+		service_items = {row["category"]: row["name"] for row in get_shared_service_items()}
+		customer = find_facility_party("Customer", CASH_PATIENT_NAME, self.company)
+		suffix = uuid.uuid4().hex[:8]
+		with self.set_user(credentials["user"]):
+			sales = create_sales_invoice(
+				data={
+					"integration_id": f"CASHBUK-SINV-BF-{suffix}",
+					"customer": customer,
+					"posting_date": frappe.utils.nowdate(),
+					"items": [{"item_code": service_items["Deposit"], "qty": 1, "rate": 10}],
+				}
+			)
+		frappe.db.set_value("Sales Invoice", sales["name"], BILL_TYPE_FIELD, None, update_modified=False)
+		backfill_bill_types()
+		self.assertEqual(
+			frappe.db.get_value("Sales Invoice", sales["name"], BILL_TYPE_FIELD), "Deposit"
+		)
 
 	def test_bootstrap_is_idempotent(self):
 		before = {
@@ -178,3 +268,27 @@ class TestCashBukErpSetup(ERPNextTestSuite):
 		self.assertEqual(first["name"], second["name"])
 		self.assertEqual(first["company"], self.company)
 		self.assertEqual(first["integration_id"], payload["integration_id"])
+
+	def test_find_branch_by_integration_id(self):
+		credentials = ensure_integration_user(self.company)
+		suffix = uuid.uuid4().hex[:8]
+		payload = {
+			"branch": f"CashBuk Branch {suffix}",
+			"integration_id": f"CASHBUK-BRANCH-{suffix}",
+		}
+		with self.set_user(credentials["user"]):
+			created = create_branch(data=payload)
+			found = find_document(doctype="Branch", integration_id=payload["integration_id"])
+		self.assertTrue(found["found"])
+		self.assertEqual(found["document"]["name"], created["name"])
+		self.assertEqual(found["document"]["company"], self.company)
+
+	def test_integration_id_lookup_uses_valid_company_fields(self):
+		suffix = uuid.uuid4().hex[:8]
+		for doctype in ALLOWED_DOCTYPES:
+			with self.subTest(doctype=doctype):
+				self.assertIsNone(
+					_find_by_integration_id(
+						doctype, f"CASHBUK-MISSING-{doctype}-{suffix}", self.company
+					)
+				)

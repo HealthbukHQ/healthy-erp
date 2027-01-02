@@ -25,12 +25,21 @@ INTEGRATION_FIELDS = {
 	"Branch": {"insert_after": "branch"},
 }
 
+BILL_TYPE_FIELD = "healthbuk_bill_type"
+BILL_TYPE_DOCTYPES = ("Sales Invoice", "Purchase Invoice")
+
 COMPANY_INTEGRATION_FIELDS = (
+	{
+		"fieldname": "cb_integration_tab",
+		"fieldtype": "Tab Break",
+		"label": "Integration",
+		"insert_after": "registration_details",
+	},
 	{
 		"fieldname": "integration_user",
 		"fieldtype": "Data",
 		"label": "Integration User",
-		"insert_after": "company_name",
+		"insert_after": "cb_integration_tab",
 		"read_only": 1,
 		"no_copy": 1,
 	},
@@ -55,9 +64,10 @@ COMPANY_INTEGRATION_FIELDS = (
 		"fieldtype": "Password",
 		"label": "Integration Secret Key",
 		"insert_after": "integration_public_key",
+		"hidden": 0,
 		"read_only": 1,
-		"hidden": 1,
 		"no_copy": 1,
+		"description": "Stored encrypted. Use Regenerate Keys to generate a new secret.",
 	},
 )
 
@@ -71,6 +81,8 @@ REVENUE_CATEGORIES = (
 )
 EXPENSE_CATEGORIES = ("Refund",)
 SERVICE_ITEM_CATEGORIES = REVENUE_CATEGORIES + EXPENSE_CATEGORIES
+BILL_TYPE_MIXED = "Mixed"
+BILL_TYPE_OPTIONS = (*SERVICE_ITEM_CATEGORIES, BILL_TYPE_MIXED)
 
 ROOT_ITEM_GROUP = "All Item Groups"
 PRODUCT_ITEM_GROUP = "Products"
@@ -89,12 +101,27 @@ REFUND_VENDOR_NAME = "HealthBuk Refund Vendor"
 
 INTEGRATION_USER_DOMAIN = "cashbuk.com"
 DEFAULT_INTEGRATION_ROLES = (
+	"System Manager",
 	"Accounts Manager",
 	"Sales Manager",
 	"Purchase Manager",
 	"Stock Manager",
 	"Item Manager",
 )
+
+
+def _get_default_integration_roles() -> list[str]:
+	"""Mirror Frappe setup wizard default roles so the integration user has full access."""
+	try:
+		from frappe.permissions import AUTOMATIC_ROLES
+	except Exception:
+		AUTOMATIC_ROLES = {"Guest", "All", "Desk User"}
+
+	skip_roles = {"Administrator", "Customer", "Supplier", "Partner", "Employee"}.union(AUTOMATIC_ROLES)
+	roles = [r for r in frappe.get_all("Role", pluck="name") if r not in skip_roles]
+	if "System Manager" not in roles and frappe.db.exists("Role", "System Manager"):
+		roles.append("System Manager")
+	return roles or list(DEFAULT_INTEGRATION_ROLES)
 
 INTEGRATION_ID_UNIQUE_DOCTYPES = (
 	"Sales Invoice",
@@ -158,6 +185,7 @@ def on_company_update(doc, method=None):
 def ensure_shared_setup():
 	"""Create shared masters required by CashBuk sync."""
 	ensure_integration_id_fields()
+	ensure_bill_type_fields()
 	ensure_company_integration_fields()
 	ensure_shared_modes_of_payment()
 	ensure_shared_item_groups()
@@ -185,6 +213,7 @@ def ensure_company_setup(
 	if not company or not frappe.db.exists("Company", company):
 		return
 	ensure_integration_id_fields()
+	ensure_bill_type_fields()
 	ensure_company_integration_fields()
 	ensure_shared_modes_of_payment()
 	ensure_product_defaults()
@@ -240,6 +269,8 @@ def ensure_integration_id_fields():
 			continue
 		meta = frappe.get_meta(doctype)
 		if meta.get_field("integration_id"):
+			if not frappe.db.has_column(doctype, "integration_id"):
+				frappe.reload_doctype(doctype, force=True)
 			continue
 		insert_after = spec.get("insert_after")
 		if not meta.get_field(insert_after):
@@ -258,25 +289,111 @@ def ensure_integration_id_fields():
 		fields[doctype] = [custom_field]
 	if fields:
 		create_custom_fields(fields, ignore_validate=True)
+		frappe.clear_cache()
+		for doctype in fields:
+			if not frappe.db.has_column(doctype, "integration_id"):
+				frappe.reload_doctype(doctype, force=True)
+
+
+def ensure_bill_type_fields():
+	"""Add the indexed bill type field to invoices for reporting and list filters."""
+	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
+
+	options = "\n".join(BILL_TYPE_OPTIONS)
+	fields = {}
+	changed_doctypes = set()
+	for doctype in BILL_TYPE_DOCTYPES:
+		if not frappe.db.exists("DocType", doctype):
+			continue
+		meta = frappe.get_meta(doctype)
+		insert_after = "integration_id" if meta.get_field("integration_id") else "naming_series"
+		desired = {
+			"fieldname": BILL_TYPE_FIELD,
+			"fieldtype": "Select",
+			"label": "Bill Type",
+			"insert_after": insert_after,
+			"options": options,
+			"in_standard_filter": 1,
+			"search_index": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+		}
+		existing = frappe.db.get_value(
+			"Custom Field", {"dt": doctype, "fieldname": BILL_TYPE_FIELD}, "name"
+		)
+		if existing:
+			updates = {
+				key: value
+				for key, value in desired.items()
+				if key != "fieldname" and frappe.db.get_value("Custom Field", existing, key) != value
+			}
+			if updates:
+				frappe.db.set_value("Custom Field", existing, updates, update_modified=False)
+				changed_doctypes.add(doctype)
+			if not frappe.db.has_column(doctype, BILL_TYPE_FIELD):
+				frappe.reload_doctype(doctype, force=True)
+			continue
+		fields[doctype] = [desired]
+		changed_doctypes.add(doctype)
+	if fields:
+		create_custom_fields(fields, ignore_validate=True)
+	for doctype in changed_doctypes:
+		if not frappe.db.has_column(doctype, BILL_TYPE_FIELD):
+			frappe.reload_doctype(doctype, force=True)
+	if changed_doctypes:
+		frappe.clear_cache()
 
 
 def ensure_company_integration_fields():
-	"""Add hidden server-managed integration connection fields on Company."""
+	"""Add/update the CashBuk integration fields on Company."""
 	from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 	if not frappe.db.exists("DocType", "Company"):
 		return
-	meta = frappe.get_meta("Company")
-	fields = []
+
+	changed = False
+
+	# migrate earlier section break to a dedicated tab
+	old = frappe.db.get_value("Custom Field", {"dt": "Company", "fieldname": "cb_integration_section"}, "name")
+	if old:
+		frappe.db.set_value(
+			"Custom Field",
+			old,
+			{
+				"fieldname": "cb_integration_tab",
+				"fieldtype": "Tab Break",
+				"label": "Integration",
+				"insert_after": "registration_details",
+			},
+			update_modified=False,
+		)
+		changed = True
+
 	for spec in COMPANY_INTEGRATION_FIELDS:
-		if meta.get_field(spec["fieldname"]):
+		meta = frappe.get_meta("Company", cached=False)
+		existing = frappe.db.get_value(
+			"Custom Field", {"dt": "Company", "fieldname": spec["fieldname"]}, "name"
+		)
+		if existing:
+			updates = {}
+			for key, value in spec.items():
+				if key == "fieldname":
+					continue
+				if frappe.db.get_value("Custom Field", existing, key) != value:
+					updates[key] = value
+			if updates:
+				frappe.db.set_value("Custom Field", existing, updates, update_modified=False)
+				changed = True
 			continue
+
 		field = dict(spec)
 		if not meta.get_field(field.get("insert_after")):
 			field["insert_after"] = "company_name" if meta.get_field("company_name") else None
-		fields.append(field)
-	if fields:
-		create_custom_fields({"Company": fields}, ignore_validate=True)
+		create_custom_fields({"Company": [field]}, ignore_validate=True)
+		changed = True
+
+	if changed:
+		frappe.clear_cache(doctype="Company")
 
 
 # ---------------------------------------------------------------------------
@@ -321,6 +438,91 @@ def ensure_uom(uom_name: str, must_be_whole_number: int = 0):
 def service_item_integration_id(category: str) -> str:
 	slug = re.sub(r"[^a-z0-9]+", "-", category.lower()).strip("-")
 	return f"{SERVICE_ITEM_TAG_PREFIX}{slug}"
+
+
+def _bill_type_by_integration_id() -> dict[str, str]:
+	return {service_item_integration_id(category): category for category in SERVICE_ITEM_CATEGORIES}
+
+
+def derive_bill_type(items) -> str | None:
+	"""Derive the HealthManager bill type from the service items on an invoice."""
+	item_codes = []
+	for row in items or []:
+		if isinstance(row, dict):
+			code = row.get("item_code") or row.get("item_name")
+		else:
+			code = getattr(row, "item_code", None) or row
+		if code and code not in item_codes:
+			item_codes.append(code)
+	if not item_codes:
+		return None
+
+	rows = frappe.get_all(
+		"Item",
+		filters={"name": ["in", item_codes]},
+		fields=["name", "item_code", "integration_id", "item_group"],
+		ignore_permissions=True,
+	)
+	items_by_code = {}
+	for row in rows:
+		items_by_code[row.name] = row
+		if row.item_code:
+			items_by_code.setdefault(row.item_code, row)
+
+	tag_map = _bill_type_by_integration_id()
+	categories = []
+	for code in item_codes:
+		row = items_by_code.get(code)
+		category = None
+		if row:
+			category = tag_map.get(row.get("integration_id"))
+			if not category and row.get("item_group") in SERVICE_ITEM_CATEGORIES:
+				category = row.get("item_group")
+		if not category and code in SERVICE_ITEM_CATEGORIES:
+			category = code
+		if category and category not in categories:
+			categories.append(category)
+	if not categories:
+		return None
+	if len(categories) > 1:
+		return BILL_TYPE_MIXED
+	return categories[0]
+
+
+def backfill_bill_types():
+	"""Populate HealthBuk bill type on existing invoices from their service items."""
+	ensure_bill_type_fields()
+	for doctype in BILL_TYPE_DOCTYPES:
+		if not frappe.db.has_column(doctype, BILL_TYPE_FIELD):
+			continue
+		names = frappe.get_all(
+			doctype,
+			filters={BILL_TYPE_FIELD: ["is", "not set"]},
+			pluck="name",
+			ignore_permissions=True,
+		)
+		if not names:
+			continue
+		item_doctype = f"{doctype} Item"
+		for start in range(0, len(names), 500):
+			batch = names[start : start + 500]
+			item_rows = frappe.get_all(
+				item_doctype,
+				filters={"parent": ["in", batch]},
+				fields=["parent", "item_code", "item_group", "idx"],
+				order_by="parent asc, idx asc",
+				ignore_permissions=True,
+			)
+			by_parent = {}
+			for row in item_rows:
+				by_parent.setdefault(row.parent, []).append(row)
+			for name in batch:
+				items = by_parent.get(name)
+				if not items:
+					continue
+				bill_type = derive_bill_type(items)
+				if bill_type:
+					frappe.db.set_value(doctype, name, BILL_TYPE_FIELD, bill_type, update_modified=False)
 
 
 def ensure_shared_item_groups():
@@ -512,25 +714,23 @@ def _find_company_account_by_root_type(company: str, root_types: tuple[str, ...]
 
 def get_default_payment_account(company: str, account_kind: str = "cash") -> str | None:
 	"""Return the company's account to use for a Mode of Payment row."""
-	company_doc = frappe.db.get_value(
-		"Company",
-		company,
-		["default_cash_account", "default_bank_account"],
-		as_dict=True,
-	)
-	if not company_doc:
+	if not frappe.db.exists("Company", company):
 		return None
+	from erpnext.accounts.default_accounts import get_default_account
+
+	default_cash = get_default_account(company, "CASH")
+	default_bank = get_default_account(company, "BANK")
 	if account_kind == "cash":
 		candidates = (
-			company_doc.default_cash_account,
-			company_doc.default_bank_account,
+			default_cash,
+			default_bank,
 			_find_company_account(company, ("Cash",)),
 			_find_company_account(company, ("Bank",)),
 		)
 	else:
 		candidates = (
-			company_doc.default_bank_account,
-			company_doc.default_cash_account,
+			default_bank,
+			default_cash,
 			_find_company_account(company, ("Bank",)),
 			_find_company_account(company, ("Cash",)),
 		)
@@ -593,16 +793,17 @@ def get_facility_mode_accounts(company: str) -> list[dict]:
 
 def get_company_account_defaults(company: str) -> dict:
 	"""Return the company's default ledgers for payments and invoices."""
-	fields = (
-		"default_receivable_account",
-		"default_payable_account",
-		"default_income_account",
-		"default_expense_account",
-		"default_cash_account",
-		"default_bank_account",
-	)
-	company_doc = frappe.db.get_value("Company", company, list(fields), as_dict=True) or {}
-	values = {fieldname: company_doc.get(fieldname) for fieldname in fields}
+	from erpnext.accounts.default_accounts import get_default_account
+
+	field_map = {
+		"default_receivable_account": "RECEIVABLE",
+		"default_payable_account": "PAYABLE",
+		"default_income_account": "INCOME",
+		"default_expense_account": "COST_OF_GOODS_SOLD",
+		"default_cash_account": "CASH",
+		"default_bank_account": "BANK",
+	}
+	values = {fieldname: get_default_account(company, purpose) for fieldname, purpose in field_map.items()}
 	fallbacks = {
 		"default_receivable_account": ("Receivable",),
 		"default_payable_account": ("Payable",),
@@ -1093,8 +1294,25 @@ def _store_company_integration_credentials(
 ):
 	from frappe.utils.password import set_encrypted_password
 
-	set_encrypted_password("Company", company, api_secret, "integration_secret_key")
 	masked_secret = "*" * len(api_secret or "")
+	current = (
+		frappe.db.get_value(
+			"Company",
+			company,
+			["integration_user", "integration_email", "integration_public_key", "integration_secret_key"],
+			as_dict=True,
+		)
+		or {}
+	)
+	if (
+		current.get("integration_user") == user
+		and current.get("integration_email") == email
+		and current.get("integration_public_key") == api_key
+		and (current.get("integration_secret_key") or None) == (masked_secret or None)
+	):
+		return
+
+	set_encrypted_password("Company", company, api_secret, "integration_secret_key")
 	frappe.db.set_value(
 		"Company",
 		company,
@@ -1136,8 +1354,12 @@ def ensure_integration_user(
 	first_name = (company_doc.abbr or company_doc.company_name or "CashBuk").strip()[:140]
 
 	changed = False
-	if frappe.db.exists("User", email):
-		user = frappe.get_doc("User", email)
+	user_name = email if frappe.db.exists("User", email) else frappe.db.get_value("User", {"email": email}, "name")
+	if user_name:
+		user = frappe.get_doc("User", user_name)
+		if user.email != email:
+			user.email = email
+			changed = True
 		if not user.enabled:
 			_ensure_user_enabled(user)
 			changed = True
@@ -1162,7 +1384,7 @@ def ensure_integration_user(
 		user.flags.ignore_permissions = True
 		user.insert(ignore_permissions=True)
 
-	desired_roles = tuple(roles or DEFAULT_INTEGRATION_ROLES)
+	desired_roles = tuple(roles or _get_default_integration_roles())
 	if _ensure_user_roles(user, desired_roles):
 		changed = True
 	if changed:
