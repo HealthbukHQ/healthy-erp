@@ -19,6 +19,8 @@
 #   SKIP_BUILD=1               skip `bench build`
 #   SKIP_SSL=1                 skip certificate setup
 #   SKIP_RESTART=1             skip supervisor restart
+#   SSL_INTERACTIVE=1          run `bench setup lets-encrypt` interactively
+#                              (default is non-interactive `-n`)
 #   WILDCARD_CERT_NAME=...     certbot certificate name that covers this site
 #                              (used to wire an existing wildcard cert to nginx)
 #
@@ -107,6 +109,12 @@ fi
 PYTHON_BIN="$BENCH_PATH/env/bin/python"
 [ -x "$PYTHON_BIN" ] || die "Bench python not found: $PYTHON_BIN"
 
+cd "$BENCH_PATH"
+
+setup_nginx_yes() {
+    "$BENCH_BIN" setup nginx --yes --logging combined --log_format combined
+}
+
 log "Bench: $BENCH_PATH"
 log "Site:  $SITE"
 
@@ -184,7 +192,7 @@ fi
 
 # --- nginx configuration -----------------------------------------------------
 log "Updating nginx configuration"
-"$BENCH_BIN" setup nginx <<< "y"
+setup_nginx_yes
 if command -v nginx >/dev/null 2>&1; then
     sudo nginx -t
     sudo systemctl reload nginx
@@ -222,6 +230,20 @@ cert_covers_site() {
     return 1
 }
 
+wire_existing_cert() {
+    local cert_name="$1"
+    local cert_dir="/etc/letsencrypt/live/${cert_name}"
+    if ! sudo test -f "$cert_dir/fullchain.pem" || ! sudo test -f "$cert_dir/privkey.pem"; then
+        warn "Certificate '$cert_name' not found at $cert_dir"
+        return 1
+    fi
+    log "Using existing certificate '$cert_name'"
+    "$BENCH_BIN" --site "$SITE" set-config ssl_certificate "$cert_dir/fullchain.pem"
+    "$BENCH_BIN" --site "$SITE" set-config ssl_certificate_key "$cert_dir/privkey.pem"
+    setup_nginx_yes
+    sudo nginx -t && sudo systemctl reload nginx
+}
+
 setup_ssl() {
     if [ "${SKIP_SSL:-0}" = "1" ]; then
         log "Skipping SSL setup (SKIP_SSL=1)"
@@ -230,17 +252,10 @@ setup_ssl() {
 
     # Explicit wildcard certificate name (if configured and present)
     if [ -n "${WILDCARD_CERT_NAME:-}" ]; then
-        local wc_dir="/etc/letsencrypt/live/${WILDCARD_CERT_NAME}"
-        if sudo test -f "$wc_dir/fullchain.pem" && sudo test -f "$wc_dir/privkey.pem"; then
-            log "Using existing certificate '$WILDCARD_CERT_NAME' (wildcard/shared)"
-            "$BENCH_BIN" --site "$SITE" set-config ssl_certificate "$wc_dir/fullchain.pem"
-            "$BENCH_BIN" --site "$SITE" set-config ssl_certificate_key "$wc_dir/privkey.pem"
-            "$BENCH_BIN" setup nginx <<< "y"
-            sudo nginx -t && sudo systemctl reload nginx
+        if wire_existing_cert "$WILDCARD_CERT_NAME"; then
             return 0
-        else
-            warn "WILDCARD_CERT_NAME set to '$WILDCARD_CERT_NAME' but $wc_dir not found; falling back"
         fi
+        warn "WILDCARD_CERT_NAME='$WILDCARD_CERT_NAME' not found; falling back"
     fi
 
     if ! command -v certbot >/dev/null 2>&1; then
@@ -251,12 +266,22 @@ setup_ssl() {
     local covering
     covering="$(cert_covers_site "$SITE" || true)"
     if [ -n "$covering" ]; then
-        log "Existing certificate '$covering' already covers $SITE; skipping issuance"
+        log "Certificate '$covering' already covers $SITE; reusing it"
+        wire_existing_cert "$covering" || true
         return 0
     fi
 
     log "Issuing SSL certificate for $SITE"
-    sudo env "PATH=$PATH" "$BENCH_BIN" setup lets-encrypt "$SITE"
+    if [ "${SSL_INTERACTIVE:-0}" = "1" ]; then
+        sudo env "PATH=$PATH" "$BENCH_BIN" setup lets-encrypt "$SITE"
+    else
+        sudo env "PATH=$PATH" "$BENCH_BIN" setup lets-encrypt "$SITE" -n
+    fi
+
+    if ! sudo test -f "/etc/letsencrypt/live/$SITE/fullchain.pem"; then
+        warn "Certificate for $SITE was not created. Re-run interactively:"
+        warn "  sudo env \"PATH=\$PATH\" \"$(command -v bench)\" setup lets-encrypt $SITE"
+    fi
     sudo nginx -t && sudo systemctl reload nginx
 }
 
