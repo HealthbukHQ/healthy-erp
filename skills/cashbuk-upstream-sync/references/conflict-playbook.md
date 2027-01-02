@@ -16,12 +16,13 @@ Do not resolve these silently. Show the user the conflict and the upstream inten
 - `erpnext/hooks.py` conflict that touches a CashBuk value, or removes a hook
 - `erpnext/www/login*`, `complete_signup*`, `switch*`, `update*` when upstream rewrote the auth flow (not just a bug fix)
 - `erpnext/setup/setup_wizard/*` or `public/js/setup_wizard.js` when upstream changed stages or the first screens
-- `erpnext/setup/doctype/company/*` when upstream changed the Company schema or its validation
+- `erpnext/setup/doctype/company/*` when upstream changed the Company schema, form layout, or its validation
 - `erpnext/startup/boot.py` when upstream changed session boot data
 - `erpnext/setup/install.py` (branding and setup functions)
 - `erpnext/cashbuk_setup.py` or `erpnext/healthbuk_erp_api.py` when upstream touched the same function
 - anything under `deployment/`
 - a migration that changes existing facility data, or a new DocType or field that needs a CashBuk decision
+- a change that affects HealthManager bill type derivation or the `healthbuk_bill_type` field
 - a major Frappe or Python dependency jump
 
 ## `erpnext/hooks.py`
@@ -49,8 +50,10 @@ Merge both sides and keep every CashBuk value listed in `protected-files.md` sec
 
 ## Company (`setup/doctype/company/*`)
 
-- Merge upstream fields and validations. Keep CashBuk's custom fields: `integration_enabled`, `integration_email`, `integration_user`, `integration_public_key`, `integration_secret_key`, and the `Company` `on_update` behaviour.
-- If upstream reorders the form layout, keep the CashBuk integration fields in a section that still exists.
+- Merge upstream fields and validations. Keep CashBuk's Company integration custom fields: `cb_integration_tab`, `integration_user`, `integration_email`, `integration_public_key`, `integration_secret_key`.
+- Keep the Company integration actions in `company.js` (copy/view/regenerate). Do not reintroduce a form reload when viewing the secret.
+- Keep `ensure_company_integration_fields()` syncing fields in place and `doc_events["Company"]["on_update"]` wired to `erpnext.cashbuk_setup.on_company_update`.
+- If upstream reorders the form layout, keep the CashBuk integration fields on the dedicated Integration tab.
 - Keep `company.json` valid JSON. Run `python -m json.tool`.
 
 ## `setup/install.py`
@@ -67,6 +70,9 @@ Merge both sides and keep every CashBuk value listed in `protected-files.md` sec
 - Merge upstream changes that touch shared helpers (company defaults, party lookup, Mode of Payment, document submit) into the CashBuk functions. Do not change the contract.
 - Preserve the method names and payloads listed in `protected-files.md` section 5.
 - Keep every create idempotent by `integration_id`.
+- Keep `_find_by_integration_id` metadata-aware: add `company` only for doctypes that have a `company` field. Do not break Branch or other global doctypes.
+- Keep `healthbuk_bill_type` as a hardcoded `Select` on `Sales Invoice` and `Purchase Invoice`, derived server-side from synced service items. Keep `ensure_bill_type_fields()`, `derive_bill_type()`, `backfill_bill_types()`, and the `v17_0.backfill_cashbuk_bill_type` patch registered.
+- Keep `bill_type` in document summaries/find responses and in edit/reversal adjustment invoices.
 - Keep the `integration_id` uniqueness indexes and validator wired in `hooks.py`.
 - If upstream changes a submit or validation path that these functions call, re-run `test_cashbuk_erp_setup` before you accept the result.
 

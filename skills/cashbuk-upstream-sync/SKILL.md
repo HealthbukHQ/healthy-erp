@@ -33,7 +33,7 @@ This skill is about three things:
 - **Never edit an applied patch.** Add a new patch under `erpnext/patches/v<N>_<M>/` and append it to `erpnext/patches.txt`. Never reorder applied entries.
 - **Keep license and copyright headers.** Do not remove ERPNext or Frappe legal notices.
 - **Keep MariaDB and Postgres compatible.** Any changed query must run on both. Prefer Frappe Query Builder.
-- **Keep the HealthManager contract.** Method names, argument names, payload keys and `integration_id` idempotency are fixed. Do not rename them in a sync.
+- **Keep the HealthManager contract.** Method names, argument names, payload keys and `integration_id` idempotency are fixed. Do not rename them in a sync. Bill type is derived server-side (`healthbuk_bill_type`) from synced service items; do not require a HealthManager payload change.
 - **Do not revive HealthBuk tenancy.** Do not add tenancy, module gating, tenant registry or facility-role permission overrides unless the user explicitly asks.
 
 ## Workflow
@@ -84,7 +84,8 @@ Even clean merges can un-brand. Check each item in `references/protected-files.m
 - `erpnext/setup/install.py` still has `apply_cashbuk_branding`.
 - Login and auth templates still carry the CashBuk layout and the `hb-auth-page` body class.
 - The CashBuk assets still exist.
-- The HealthManager endpoints still exist with the same names.
+- Company Integration tab actions still work (copy/view/regenerate credentials) without forcing a form reload.
+- The HealthManager endpoints still exist with the same names, and `healthbuk_bill_type` is still derived/filterable on Sales/Purchase Invoices.
 
 Check the working tree with the marker `git grep` in `references/verification.md` section 1. The preflight reads committed refs only, so it cannot check a half-resolved merge.
 
@@ -124,7 +125,7 @@ Stop, report, and wait for the user when:
 - upstream changed `hooks.py` in a way that conflicts with a CashBuk value or removes a hook
 - a conflict touches `deployment/*` or the compose and Postgres wiring
 - a migration needs to change existing facility data, or a new DocType or field needs a CashBuk decision
-- the merge touches HealthManager code (`cashbuk_setup.py`, `healthbuk_erp_api.py`) in a way that changes a payload or idempotency
+- the merge touches HealthManager code (`cashbuk_setup.py`, `healthbuk_erp_api.py`) in a way that changes a payload, idempotency, bill-type derivation, or Company integration credential behavior
 - the upstream range is unexpectedly large, or it is a Frappe or Python major-version jump
 
 ## Reference files

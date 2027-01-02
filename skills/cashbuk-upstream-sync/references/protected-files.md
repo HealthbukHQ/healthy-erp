@@ -45,6 +45,12 @@ Upstream hooks that are plain strings must become lists when you add a second en
 - `apply_cashbuk_branding()` (around line 371) runs on `after_migrate`. Keep it and its call site. Do not let a merge drop it.
 - Keep `after_install = "erpnext.setup.install.after_install"`.
 
+### `erpnext/setup/doctype/company/company.js`
+
+- Keeps the CashBuk Integration tab actions: copy public key, view secret, regenerate keys.
+- Calls `erpnext.cashbuk_setup.get_integration_credentials` (admin/System Manager only).
+- Must not reload the Company form when viewing credentials. Keep the "no `frappe.reload_doctype(..., force=True)` on credential view" behaviour intact.
+
 ## 2. Assets (must exist, or `/assets/...` returns 404)
 
 - `erpnext/public/images/cashbuk-logo.png`
@@ -81,21 +87,28 @@ The setup wizard has CashBuk defaults (see the recent `fix(setup): simplify Cash
   - `after_install`, `after_migrate`, `after_setup_wizard`, `on_company_update`
   - `ensure_shared_setup`, `ensure_company_setup_for_all_companies`, `ensure_facility_erp_setup`
   - `ensure_integration_id_fields`, `ensure_integration_id_uniqueness_indexes`, `validate_integration_id_uniqueness`
+  - `ensure_bill_type_fields`, `derive_bill_type`, `backfill_bill_types`
+  - `ensure_company_integration_fields`
   - `ensure_integration_user`, `integration_user_email`, `get_integration_credentials` (whitelisted)
   - shared service Items, revenue item groups, Modes of Payment, Cash Patient and Refund Vendor per facility
 - `erpnext/healthbuk_erp_api.py` (whitelisted):
   - `get_logged_in_identity`, `get_lookups`, `find_document`, `lookup_customer`, `lookup_supplier`, `lookup_mode_of_payment` (`GET` or `POST`)
   - `create_branch`, `create_cost_center`, `create_item`, `upsert_item`, `upsert_cost_center`, `create_sales_invoice`, `create_purchase_invoice`, `create_payment_entry`, `create_document`, `apply_bill_edit`, `apply_bill_reversal` (`POST` only)
 - `erpnext/tests/test_cashbuk_erp_setup.py`
+- `erpnext/patches/v17_0/backfill_cashbuk_bill_type.py` (registered in `patches.txt`)
 
 Contract rules:
 
 - Preserve method names, argument names and response payload keys. HealthManager calls them directly.
 - Every create is idempotent by `integration_id`. Do not remove the lookup before insert.
+- `_find_by_integration_id` must add a `company` filter only when the target doctype has a `company` field. `Branch` and `Item` are not company-filtered the same way as company-scoped vouchers; do not reintroduce a hardcoded `company` lookup for global doctypes.
 - Service Items are tagged `healthbuk-service:<slug>`. An unrelated product Item with the same code must never be converted or unrestricted.
-- The integration user is created by `ensure_integration_user()` on the `cashbuk.com` domain with `DEFAULT_INTEGRATION_ROLES` (Accounts, Sales, Purchase, Stock and Item Manager) and a `Company` User Permission. Do not add `System Manager` or `Administrator` to it.
+- `healthbuk_bill_type` is a hardcoded `Select` custom field on `Sales Invoice` and `Purchase Invoice` (`General Bill`, `Medication Bill`, `Lab Bill`, `Radiology Bill`, `Deposit`, `Debt Recovery`, `Refund`, `Mixed`). It is derived server-side from synced service items; HealthManager does not need to send a separate bill type field.
+- Bill type is returned in document summaries/find results and copied into edit/reversal adjustment invoices.
+- The integration user is created by `ensure_integration_user()` on the `cashbuk.com` domain with the configured default roles (including `System Manager` in current code) and a `Company` User Permission. Do not add `Administrator`.
 - `get_integration_credentials` returns the keys only to `Administrator` or `System Manager`.
-- The encrypted `integration_secret_key` on Company is stored on purpose so the keys can be shown again. Do not "fix" this into a consumed-secret pattern in a sync.
+- Company integration fields live on the dedicated `Integration` tab (`cb_integration_tab`, `integration_user`, `integration_email`, `integration_public_key`, `integration_secret_key`) and are synced in place by `ensure_company_integration_fields()`.
+- The encrypted `integration_secret_key` on Company is stored on purpose so the keys can be shown again. Do not "fix" this into a consumed-secret pattern in a sync. Do not reintroduce a Company form reload when viewing the secret.
 
 ## 6. Deployment (CashBuk naming)
 

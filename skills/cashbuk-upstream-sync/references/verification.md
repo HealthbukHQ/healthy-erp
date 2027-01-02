@@ -42,7 +42,7 @@ Any hit in a file that upstream did not touch is a regression. Investigate befor
 Re-run the marker preflight against the working tree to confirm nothing was un-branded. Compare the branding values and endpoints with the `MARKERS` list in `scripts/upstream_delta.py`:
 
 ```bash
-git grep -n -E 'app_title = "CashBuk"|cashbuk-splash.css|apply_cashbuk_branding|get_logged_in_identity|get_lookups|hb-auth-page' -- erpnext/hooks.py erpnext/setup/install.py erpnext/healthbuk_erp_api.py erpnext/www/login.py
+git grep -n -E 'app_title = "CashBuk"|cashbuk-splash.css|apply_cashbuk_branding|get_logged_in_identity|get_lookups|ensure_bill_type_fields|healthbuk_bill_type|hb-auth-page' -- erpnext/hooks.py erpnext/setup/install.py erpnext/healthbuk_erp_api.py erpnext/cashbuk_setup.py erpnext/www/login.py
 ```
 
 ## 2. Patches and schema
@@ -61,6 +61,11 @@ git diff <target>...HEAD -- erpnext/patches/
 ```
 
 A patch that appears in the diff as modified, and was already listed in `patches.txt` on the target, is a violation. Restore it and add a new patch instead.
+
+For HealthManager sync changes, also confirm:
+
+- `healthbuk_bill_type` exists as a `Select` on `Sales Invoice` and `Purchase Invoice` with the hardcoded HealthManager bill type options.
+- Existing synced invoices have `healthbuk_bill_type` backfilled (patch `erpnext.patches.v17_0.backfill_cashbuk_bill_type`).
 
 ## 3. Assets and frontend
 
@@ -131,6 +136,12 @@ curl -s -H "Authorization: token <api_key>:<api_secret>" \
 Expected: identity returns the integration user and facility; lookups return service items, modes of payment accounts, `Cash Patient` and the refund vendor for the facility.
 
 Confirm idempotency: call one `create_*` endpoint twice with the same `integration_id`. The second call returns the existing document and creates nothing new.
+
+Also confirm:
+
+- `create_branch` / `find_document` work for a `Branch` `integration_id` (Branch has no `company` field).
+- Sales/Purchase invoice create/find responses include `bill_type`, and the field is filterable in list views.
+- Company Integration tab shows/copies/regenerates credentials without reloading the form.
 
 ## 8. Final checks before the PR
 
